@@ -32,6 +32,31 @@ class ComputerKeyboardPanelTest {
   @Test fun phoneLandscape() = render(760, 360, false, "phone-landscape")
   @Test fun foldableMac() = render(820, 730, true, "foldable-mac")
 
+  @Test fun switchKeyboardModes() {
+    var full by mutableStateOf(false)
+    val controller = AccessoryKeyController(sendKey = { _, _ -> }, sendText = {}, onHeldModifiersChanged = {})
+    rule.setContent {
+      LdqRemoteTheme(themeMode = AppThemeMode.DARK) {
+        Box(Modifier.requiredSize(360.dp, 760.dp).testTag("preview")) {
+          if (full) ComputerKeyboardPanel(
+            controller = controller, heldModifiers = SoftKeyboardHeldModifiers(), isMacOsHost = false,
+            onUseSystemKeyboard = { full = false }, onDismiss = {}, modifier = Modifier.align(Alignment.BottomCenter),
+          ) else SoftKeyboardAccessoryBar(
+            controller = controller, heldModifiers = SoftKeyboardHeldModifiers(), composingPreview = "",
+            customShortcuts = emptyList(), canPanUp = false, canPanDown = false,
+            onManualPanUp = {}, onManualPanDown = {}, onOpenShortcutEditor = {}, onSyncClipboard = {},
+            onUseComputerKeyboard = { full = true }, onDismissKeyboard = {}, modifier = Modifier.align(Alignment.BottomCenter),
+          )
+        }
+      }
+    }
+    rule.onNodeWithText("全键盘").assertIsDisplayed()
+    save("keyboard-switch-ime")
+    rule.onNodeWithText("全键盘").performClick()
+    rule.onNodeWithText("输入法").assertIsDisplayed().performClick()
+    rule.onNodeWithText("全键盘").assertIsDisplayed()
+  }
+
   private fun render(width: Int, height: Int, mac: Boolean, name: String) {
     val sent = mutableListOf<Pair<Int, Boolean>>()
     var held by mutableStateOf(SoftKeyboardHeldModifiers())
@@ -69,6 +94,13 @@ class ComputerKeyboardPanelTest {
     else rule.onNodeWithText("Esc").assertIsDisplayed()
     rule.onNodeWithText("Space").assertIsDisplayed()
     rule.onNodeWithText("→").assertIsDisplayed()
+    rule.onNodeWithText("画面位置").assertDoesNotExist()
+    val inputBounds = rule.onNodeWithText("输入法").fetchSemanticsNode().boundsInRoot
+    val upBounds = rule.onNodeWithText("画面▲").fetchSemanticsNode().boundsInRoot
+    val downBounds = rule.onNodeWithText("画面▼").fetchSemanticsNode().boundsInRoot
+    assertTrue(inputBounds.right <= upBounds.left && upBounds.right <= downBounds.left)
+    assertEquals(inputBounds.center.y, upBounds.center.y, 1f)
+    assertEquals(upBounds.center.y, downBounds.center.y, 1f)
     val normalHeight = rule.onNodeWithTag("keyboard").fetchSemanticsNode().boundsInRoot.height
     rule.onNodeWithText("放大").performClick()
     rule.onNodeWithText("缩小").assertIsDisplayed()

@@ -2912,19 +2912,9 @@ private fun RemoteSessionScreen(
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                       ) {
                         if (profile.isMacOsHost) {
-                          PanelActionChip(label = "全键盘", enabled = !viewOnly && isConnected, onClick = {
-                            onToggleSoftKeyboard(false)
-                            toolbarExpanded = false
-                            showComputerKeyboard = true
-                          }, modifier = Modifier.weight(1f))
                           PanelActionChip(label = "同步剪贴板", onClick = onSyncClipboard, modifier = Modifier.weight(1f))
                           PanelActionChip(label = "切换屏幕", enabled = !viewOnly && !extendState.enabled, onClick = onSwitchRemoteSpace, modifier = Modifier.weight(1f))
                         } else {
-                          PanelActionChip(label = "全键盘", enabled = !viewOnly && isConnected, onClick = {
-                            onToggleSoftKeyboard(false)
-                            toolbarExpanded = false
-                            showComputerKeyboard = true
-                          }, modifier = Modifier.weight(0.9f))
                           PanelActionChip(label = "Ctrl+Alt+Del", enabled = !viewOnly, onClick = onSendCtrlAltDel, modifier = Modifier.weight(1.25f))
                           PanelActionChip(label = "同步剪贴板", onClick = onSyncClipboard, modifier = Modifier.weight(1.05f))
                         }
@@ -4060,6 +4050,10 @@ private fun RemoteSessionScreen(
         },
         onOpenShortcutEditor = { showShortcutEditor = true },
         onSyncClipboard = onSyncClipboard,
+        onUseComputerKeyboard = {
+          onToggleSoftKeyboard(false)
+          showComputerKeyboard = true
+        },
         onDismissKeyboard = { onToggleSoftKeyboard(false) },
       )
     } else if (!showComputerKeyboard) {
@@ -6089,7 +6083,7 @@ private fun DraggableFloatingIconButton(
 }
 
 @Composable
-private fun SoftKeyboardAccessoryBar(
+internal fun SoftKeyboardAccessoryBar(
   modifier: Modifier = Modifier,
   heldModifiers: SoftKeyboardHeldModifiers,
   isMacOsHost: Boolean = false,
@@ -6102,6 +6096,7 @@ private fun SoftKeyboardAccessoryBar(
   onManualPanDown: () -> Unit,
   onOpenShortcutEditor: () -> Unit,
   onSyncClipboard: () -> Unit,
+  onUseComputerKeyboard: () -> Unit,
   onDismissKeyboard: () -> Unit,
 ) {
   DisposableEffect(controller) {
@@ -6152,6 +6147,9 @@ private fun SoftKeyboardAccessoryBar(
           .padding(horizontal = 8.dp, vertical = 5.dp),
         verticalAlignment = Alignment.CenterVertically,
       ) {
+        // Keep mode switching visible even when the key strip is scrolled.
+        ImeBarChip(label = "全键盘", selected = false, onClick = onUseComputerKeyboard)
+        Spacer(Modifier.width(6.dp))
         val accessoryScrollState = rememberScrollState()
         Row(
           modifier = Modifier

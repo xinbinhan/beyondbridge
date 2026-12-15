@@ -52,8 +52,21 @@ internal fun ComputerKeyboardPanel(
   // Six rows always remain visible, including in landscape; resizing never changes the desktop.
   val panelHeight = (configuration.screenHeightDp * if (expandedHeight) 0.72f else 0.55f)
     .coerceIn(196f, if (expandedHeight) 520f else 380f).dp
-  val keyHeight = ((panelHeight - 89.dp) / 6f)
+  val headerHeight = if (compact) 93.dp else 58.dp
+  val keyHeight = ((panelHeight - headerHeight) / 6f)
     .coerceIn(20.dp, if (expandedHeight) 72.dp else 54.dp)
+  val actions: @Composable () -> Unit = {
+    ComputerKeyboardActions(
+      expanded = expandedHeight,
+      onResize = { releaseModifiers(); expandedHeight = !expandedHeight },
+      onUseSystemKeyboard = { releaseModifiers(); onUseSystemKeyboard() },
+      canPanUp = canPanUp,
+      canPanDown = canPanDown,
+      onManualPanUp = onManualPanUp,
+      onManualPanDown = onManualPanDown,
+      onDismiss = onDismiss,
+    )
+  }
   Surface(
     modifier = modifier.fillMaxWidth(),
     border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
@@ -69,19 +82,13 @@ internal fun ComputerKeyboardPanel(
         if (compact) KeyboardTab("功能符号", tab == 1) { releaseModifiers(); tab = 1 }
         KeyboardTab(if (compact) "导航数字" else "导航·小键盘", tab == 2) { releaseModifiers(); tab = 2 }
         Spacer(Modifier.weight(1f))
-        TextButton(modifier = Modifier.width(36.dp), onClick = { releaseModifiers(); expandedHeight = !expandedHeight }, contentPadding = PaddingValues(0.dp)) {
-          Text(if (expandedHeight) "缩小" else "放大", fontSize = 11.sp)
-        }
-        TextButton(modifier = Modifier.width(44.dp), onClick = { releaseModifiers(); onUseSystemKeyboard() }, contentPadding = PaddingValues(0.dp)) {
-          Text("输入法", fontSize = 11.sp)
-        }
-        TextButton(modifier = Modifier.width(36.dp), onClick = onDismiss, contentPadding = PaddingValues(0.dp)) { Text("收起", fontSize = 11.sp) }
+        if (!compact) actions()
       }
-      Row(Modifier.fillMaxWidth().height(28.dp), verticalAlignment = Alignment.CenterVertically) {
-        Text("画面位置", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        Spacer(Modifier.weight(1f))
-        TextButton(onClick = onManualPanUp, enabled = canPanUp, contentPadding = PaddingValues(horizontal = 8.dp)) { Text("画面▲", fontSize = 11.sp) }
-        TextButton(onClick = onManualPanDown, enabled = canPanDown, contentPadding = PaddingValues(horizontal = 8.dp)) { Text("画面▼", fontSize = 11.sp) }
+      if (compact) {
+        Row(Modifier.fillMaxWidth().height(32.dp), verticalAlignment = Alignment.CenterVertically) {
+          Spacer(Modifier.weight(1f))
+          actions()
+        }
       }
       rows.forEach { row ->
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
@@ -110,6 +117,28 @@ internal fun ComputerKeyboardPanel(
         }
       }
     }
+  }
+}
+
+@Composable
+private fun ComputerKeyboardActions(
+  expanded: Boolean,
+  onResize: () -> Unit,
+  onUseSystemKeyboard: () -> Unit,
+  canPanUp: Boolean,
+  canPanDown: Boolean,
+  onManualPanUp: () -> Unit,
+  onManualPanDown: () -> Unit,
+  onDismiss: () -> Unit,
+) {
+  Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+    TextButton(modifier = Modifier.width(36.dp), onClick = onResize, contentPadding = PaddingValues(0.dp)) {
+      Text(if (expanded) "缩小" else "放大", fontSize = 11.sp)
+    }
+    TextButton(modifier = Modifier.width(44.dp), onClick = onUseSystemKeyboard, contentPadding = PaddingValues(0.dp)) { Text("输入法", fontSize = 11.sp) }
+    TextButton(modifier = Modifier.width(48.dp), onClick = onManualPanUp, enabled = canPanUp, contentPadding = PaddingValues(0.dp)) { Text("画面▲", fontSize = 11.sp) }
+    TextButton(modifier = Modifier.width(48.dp), onClick = onManualPanDown, enabled = canPanDown, contentPadding = PaddingValues(0.dp)) { Text("画面▼", fontSize = 11.sp) }
+    TextButton(modifier = Modifier.width(36.dp), onClick = onDismiss, contentPadding = PaddingValues(0.dp)) { Text("收起", fontSize = 11.sp) }
   }
 }
 
