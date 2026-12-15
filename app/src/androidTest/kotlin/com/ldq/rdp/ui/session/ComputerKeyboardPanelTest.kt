@@ -32,6 +32,49 @@ class ComputerKeyboardPanelTest {
   @Test fun phoneLandscape() = render(760, 360, false, "phone-landscape")
   @Test fun foldableMac() = render(820, 730, true, "foldable-mac")
 
+  @Test fun hudLongPressDragPersistsAndFitsRotatedViewport() {
+    val context = InstrumentationRegistry.getInstrumentation().targetContext
+    val prefs = context.getSharedPreferences("hud-instrumented-test", android.content.Context.MODE_PRIVATE)
+    prefs.edit().clear().commit()
+    var visible by mutableStateOf(true)
+    var landscape by mutableStateOf(false)
+    val registry = OverlayBoundsRegistry()
+    rule.setContent {
+      Box(Modifier.requiredSize(if (landscape) 760.dp else 360.dp, if (landscape) 360.dp else 760.dp).testTag("hud-root")) {
+        if (visible) MovableStatsHud(prefs, registry) {
+          androidx.compose.material3.Text("P2P 20 ms", modifier = Modifier.testTag("hud-content"))
+        }
+      }
+    }
+    val start = rule.onNodeWithTag("hud-content").fetchSemanticsNode().boundsInRoot
+    rule.onNodeWithTag("hud-content").performTouchInput { swipe(center, center + androidx.compose.ui.geometry.Offset(35f, 35f), 100) }
+    assertEquals(start.left, rule.onNodeWithTag("hud-content").fetchSemanticsNode().boundsInRoot.left, 1f)
+    rule.onNodeWithTag("hud-content").performTouchInput {
+      down(center)
+      advanceEventTime(700)
+      moveBy(androidx.compose.ui.geometry.Offset(140f, 220f))
+      up()
+    }
+    val moved = rule.onNodeWithTag("hud-content").fetchSemanticsNode().boundsInRoot
+    assertTrue("HUD did not move after long press", moved.left > start.left + 40 && moved.top > start.top + 40)
+    rule.runOnIdle {
+      assertTrue(prefs.getFloat("stats_hud_x", 0f) > 0)
+      assertTrue(prefs.getFloat("stats_hud_y", 0f) > 0)
+      prefs.edit().putInt("stats_hud_text_color", statsHudColors.getValue("青色")).commit()
+      assertEquals(Color(statsHudColors.getValue("青色")), statsHudColor(prefs))
+      visible = false
+    }
+    rule.waitForIdle()
+    rule.runOnIdle { visible = true }
+    assertEquals(moved.left, rule.onNodeWithTag("hud-content").fetchSemanticsNode().boundsInRoot.left, 1f)
+    rule.runOnIdle { landscape = true }
+    rule.waitForIdle()
+    val root = rule.onNodeWithTag("hud-root").fetchSemanticsNode().boundsInRoot
+    val hud = rule.onNodeWithTag("hud-content").fetchSemanticsNode().boundsInRoot
+    assertTrue(hud.left >= root.left && hud.top >= root.top && hud.right <= root.right && hud.bottom <= root.bottom)
+    prefs.edit().clear().commit()
+  }
+
   @Test fun exportsRecentOwnProcessLogsWithShareableUri() {
     val context = InstrumentationRegistry.getInstrumentation().targetContext
     val marker = "bb-diagnostic-export-${System.nanoTime()}"

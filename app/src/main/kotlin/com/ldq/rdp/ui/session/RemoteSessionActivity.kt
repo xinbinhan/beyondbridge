@@ -1705,6 +1705,7 @@ private fun RemoteSessionScreen(
   var networkInlineNotice by remember { mutableStateOf<String?>(null) }
   val statsHudPrefs = remember { panelContext.getSharedPreferences("ldq_ui_prefs", Context.MODE_PRIVATE) }
   var showStatsHud by remember { mutableStateOf(statsHudPrefs.getBoolean("show_stats_hud", false)) }
+  var statsHudTextColor by remember { mutableStateOf(statsHudColor(statsHudPrefs)) }
   val setShowStatsHud: (Boolean) -> Unit = { enabled ->
     showStatsHud = enabled
     statsHudPrefs.edit().putBoolean("show_stats_hud", enabled).apply()
@@ -2462,10 +2463,9 @@ private fun RemoteSessionScreen(
     }
 
     if (showStatsHud && sessionState is RdpSessionState.Connected) {
+      MovableStatsHud(preferences = statsHudPrefs, overlayRegistry = overlayRegistry) {
       TransparentNetworkHud(
-        modifier = Modifier
-          .align(Alignment.TopStart)
-          .padding(start = 8.dp, top = 6.dp),
+        textColor = statsHudTextColor,
         profile = profile,
         elapsedSeconds = elapsedSeconds,
         stats = stats,
@@ -2473,6 +2473,7 @@ private fun RemoteSessionScreen(
         height = sessionState.height,
         networkLabel = networkLabel,
       )
+      }
     }
 
     val rawShowReleasedPointerPrompt = !isFloatingMode && shouldShowReleasedPointerPrompt(
@@ -3784,11 +3785,31 @@ private fun RemoteSessionScreen(
                           verticalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
                           MinimalSwitchRow(
-                            title = "左上角状态监控",
-                            subtitle = "显示时长、帧率、带宽与网络延迟",
+                            title = "状态监控浮层",
+                            subtitle = "显示时长、帧率、带宽与延迟；长按浮层可拖动",
                             checked = showStatsHud,
                             onCheckedChange = setShowStatsHud,
                           )
+                          Text("状态文字颜色", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
+                          Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            statsHudColors.forEach { (label, argb) ->
+                              val selected = statsHudTextColor == Color(argb)
+                              Surface(
+                                onClick = {
+                                  statsHudTextColor = Color(argb)
+                                  statsHudPrefs.edit().putInt("stats_hud_text_color", argb).apply()
+                                },
+                                shape = RoundedCornerShape(8.dp),
+                                color = if (selected) SurfaceElevated else SurfaceBase,
+                                border = BorderStroke(1.dp, if (selected) TextPrimary else HairlineBorder),
+                              ) {
+                                Row(Modifier.padding(horizontal = 8.dp, vertical = 7.dp), horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+                                  Box(Modifier.size(12.dp).background(Color(argb), CircleShape).border(1.dp, HairlineBorder, CircleShape))
+                                  Text(label, style = MaterialTheme.typography.labelSmall, color = TextPrimary)
+                                }
+                              }
+                            }
+                          }
                           HorizontalDivider(color = HairlineBorder.copy(alpha = 0.65f))
                           MinimalSwitchRow(
                             title = "音频重定向",
@@ -4209,6 +4230,7 @@ private data class HudLine(
 @Composable
 private fun TransparentNetworkHud(
   modifier: Modifier = Modifier,
+  textColor: Color = Color(0xEFFAFAFA),
   profile: ConnectionProfile,
   elapsedSeconds: Long,
   stats: ConnectionStats,
@@ -4250,14 +4272,14 @@ private fun TransparentNetworkHud(
     fontWeight = FontWeight.Medium,
   )
   val outlineStyle = baseStyle.copy(
-    color = Color(0x9E09090B),
+    color = if (textColor == Color(0xFF151515)) Color(0xCFFFFFFF) else Color(0x9E09090B),
     drawStyle = Stroke(
       width = strokeWidthPx,
       join = StrokeJoin.Round,
     ),
   )
   val normalFillStyle = baseStyle.copy(
-    color = Color(0xEFFAFAFA),
+    color = textColor,
   )
   val alertFillStyle = baseStyle.copy(
     color = StatusDanger,
