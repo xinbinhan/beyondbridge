@@ -22,13 +22,17 @@ func TestMacOSRootUpdateWorkerLaunchAndCleanup(t *testing.T) {
 	d := t.TempDir()
 	label := "com.ldq.remote.update-test." + strconv.Itoa(os.Getpid()) + "." + strconv.FormatInt(time.Now().UnixNano(), 10)
 	ready := filepath.Join(d, darwinUpdateReadyFile)
+	readyTmp := ready + ".tmp"
 	ack := filepath.Join(d, darwinUpdateAckFile)
 	done := filepath.Join(d, "done")
 	userUIDPath := filepath.Join(d, "user-uid")
 	worker := filepath.Join(d, "worker's test.sh")
+	// Match the production worker's atomic publication, so the poller cannot
+	// observe the empty file created by shell redirection before id writes it.
 	fixture := fmt.Sprintf(`#!/bin/bash
 /usr/bin/id -u > %s
 /bin/chmod 644 %s
+/bin/mv %s %s
 for i in $(/usr/bin/seq 1 100); do
  if [ -f %s ]; then
   /bin/launchctl asuser %d /usr/bin/sudo -H -u '#%d' /usr/bin/id -u > %s || exit 1
@@ -39,7 +43,7 @@ for i in $(/usr/bin/seq 1 100); do
  /bin/sleep 0.1
 done
 exit 1
-`, shellSingleQuote(ready), shellSingleQuote(ready), shellSingleQuote(ack), os.Getuid(), os.Getuid(), shellSingleQuote(userUIDPath), shellSingleQuote(userUIDPath), shellSingleQuote(done))
+`, shellSingleQuote(readyTmp), shellSingleQuote(readyTmp), shellSingleQuote(readyTmp), shellSingleQuote(ready), shellSingleQuote(ack), os.Getuid(), os.Getuid(), shellSingleQuote(userUIDPath), shellSingleQuote(userUIDPath), shellSingleQuote(done))
 	if e := os.WriteFile(worker, []byte(fixture), 0755); e != nil {
 		t.Fatal(e)
 	}

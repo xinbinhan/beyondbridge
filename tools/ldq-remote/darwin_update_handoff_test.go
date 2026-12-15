@@ -18,7 +18,11 @@ func TestUpdateHandoffRequiresReadyBeforeAcknowledgement(t *testing.T) {
 	if _, e := os.Stat(filepath.Join(d, darwinUpdateAckFile)); !os.IsNotExist(e) {
 		t.Fatal("premature ack")
 	}
-	if e := os.WriteFile(filepath.Join(d, darwinUpdateReadyFile), []byte("0\n"), 0644); e != nil {
+	ready := filepath.Join(d, darwinUpdateReadyFile)
+	if e := os.WriteFile(ready+".tmp", []byte("0\n"), 0644); e != nil {
+		t.Fatal(e)
+	}
+	if e := os.Rename(ready+".tmp", ready); e != nil {
 		t.Fatal(e)
 	}
 	if e := <-ch; e != nil {
