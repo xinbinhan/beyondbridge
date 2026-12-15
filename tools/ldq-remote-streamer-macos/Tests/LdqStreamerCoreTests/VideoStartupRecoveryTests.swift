@@ -32,6 +32,7 @@ final class VideoStartupRecoveryTests: XCTestCase {
         _ = policy.begin(nowNs: 4_000_000_000)
         XCTAssertEqual(policy.poll(nowNs: 7_000_000_000), .rebuild)
         policy.resetBudget()
+        XCTAssertEqual(policy.poll(nowNs: 8_000_000_000), .none)
         _ = policy.begin(nowNs: 8_000_000_000)
         XCTAssertEqual(policy.poll(nowNs: 11_000_000_000), .rebuild)
     }

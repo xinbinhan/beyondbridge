@@ -10,7 +10,10 @@ public struct VideoStartupRecovery {
     private var attempts = 0
     public init() {}
 
-    public mutating func resetBudget() { attempts = 0 }
+    public mutating func resetBudget() {
+        attempts = 0
+        startedAtNs = nil
+    }
 
     public mutating func begin(nowNs: UInt64) -> UInt64 {
         generation &+= 1
