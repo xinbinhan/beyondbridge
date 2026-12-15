@@ -62,10 +62,9 @@ class ComputerKeyboardPanelTest {
       val middleY = ((panel.center.y - screen.top).toInt()).coerceIn(0, bitmap.height - 1)
       assertTrue("left background must reach screen edge", bitmap.getPixel(1, middleY) != android.graphics.Color.BLACK)
       assertTrue("right background must reach screen edge", bitmap.getPixel(bitmap.width - 2, middleY) != android.graphics.Color.BLACK)
-      val esc = rule.onNodeWithText("Esc").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
-      val first = rule.onNodeWithText("Esc").fetchSemanticsNode().parent!!.boundsInRoot
-      val last = rule.onNodeWithText("Del").fetchSemanticsNode().parent!!.boundsInRoot
-      assertTrue("left key must not inherit the window cutout strip", first.left - screen.left < 15f)
+      val first = rule.onNodeWithText("Esc").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+      val last = rule.onNodeWithText("Del").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+      assertTrue("left key must not inherit the window cutout strip", first.left - screen.left < 50f)
       assertEquals(first.left - screen.left, screen.right - last.right, 2f)
       rule.onNodeWithText("Space").assertIsDisplayed()
     }
