@@ -5943,7 +5943,7 @@ private fun DraggableSessionFloatingButtons(
 }
 
 @Composable
-private fun DraggableFloatingIconButton(
+internal fun DraggableFloatingIconButton(
   buttonId: FloatingSessionButton,
   bounds: FloatingButtonBoundsPx,
   targetLeftPx: Float,
@@ -5959,8 +5959,10 @@ private fun DraggableFloatingIconButton(
   onDragTo: (xFraction: Float, yFraction: Float) -> Unit,
   onDragEnd: () -> Unit,
   onClick: () -> Unit,
+  modifier: Modifier = Modifier,
 ) {
   val touchSlop = LocalViewConfiguration.current.touchSlop
+  val longPressTimeoutMs = LocalViewConfiguration.current.longPressTimeoutMillis
   val targetOffset = IntOffset(targetLeftPx.roundToInt(), targetTopPx.roundToInt())
   val animOffset = remember(buttonId) { Animatable(targetOffset, IntOffset.VectorConverter) }
   var lastStableBounds by remember(buttonId) { mutableStateOf(bounds) }
@@ -5994,7 +5996,7 @@ private fun DraggableFloatingIconButton(
   val liveOnClick = rememberUpdatedState(onClick)
 
   Box(
-    modifier = Modifier
+    modifier = modifier
       .offset { placedOffset }
       .size(42.dp)
       .drawBehind {
@@ -6023,7 +6025,7 @@ private fun DraggableFloatingIconButton(
       modifier = Modifier
         .fillMaxSize()
         .registerBlockingOverlay(overlayRegistry, overlayKey)
-        .pointerInput(touchSlop, buttonId) {
+        .pointerInput(touchSlop, longPressTimeoutMs, buttonId) {
           while (currentCoroutineContext().isActive) {
             var didDrag = false
             var shouldTap = false
@@ -6038,6 +6040,8 @@ private fun DraggableFloatingIconButton(
                 var trackedLeftPx = livePlacedLeftPx.value
                 var trackedTopPx = livePlacedTopPx.value
                 var insideOnRelease = true
+                var canceledBeforeLongPress = false
+                var releaseWasShort = false
 
                 while (true) {
                   val event = awaitPointerEvent()
@@ -6046,15 +6050,18 @@ private fun DraggableFloatingIconButton(
                   val parentX = livePlacedLeftPx.value + change.position.x
                   val parentY = livePlacedTopPx.value + change.position.y
                   if (!change.pressed) {
+                    releaseWasShort = change.uptimeMillis - down.uptimeMillis < longPressTimeoutMs
                     insideOnRelease =
                       change.position.x in -touchSlop..(size.width + touchSlop) &&
                         change.position.y in -touchSlop..(size.height + touchSlop)
                     change.consume()
                     break
                   }
-                  if (!didDrag && hypot((parentX - startParentX).toDouble(), (parentY - startParentY).toDouble()) > touchSlop) {
-                    didDrag = true
-                    liveOnDragStart.value()
+                  if (!didDrag && !canceledBeforeLongPress && hypot((parentX - startParentX).toDouble(), (parentY - startParentY).toDouble()) > touchSlop) {
+                    if (change.uptimeMillis - down.uptimeMillis >= longPressTimeoutMs) {
+                      didDrag = true
+                      liveOnDragStart.value()
+                    } else { canceledBeforeLongPress = true }
                   }
                   if (didDrag) {
                     val dx = parentX - prevParentX
@@ -6072,7 +6079,7 @@ private fun DraggableFloatingIconButton(
                   prevParentY = parentY
                 }
 
-                shouldTap = !didDrag && insideOnRelease
+                shouldTap = !didDrag && !canceledBeforeLongPress && releaseWasShort && insideOnRelease
               }
             } finally {
               if (didDrag) {

@@ -24,6 +24,7 @@ private final class ActiveSessionContext {
     let lock = NSLock()
     let sendLock = NSLock()
     let videoSeqCounter = MonotonicVideoSeqCounter()
+    var videoStartupRecovery = VideoStartupRecovery()
     var cfg: StreamSessionConfig
     var stopSession = false
     var configDirty = false
@@ -282,6 +283,7 @@ final class StreamServerRuntime {
 
         func startMedia(_ curCfg: StreamSessionConfig) -> Bool {
             state.lock.lock()
+            let encoderGeneration = state.videoStartupRecovery.begin(nowNs: DispatchTime.now().uptimeNanoseconds)
             let automaticUnlockPending = state.automaticUnlockPending
             let automaticUnlockFailed = state.automaticUnlockFailed
             let preloginDisplay = state.preloginDisplay
@@ -412,6 +414,9 @@ final class StreamServerRuntime {
                             preferHEVC: curCfg.preferHEVC,
                             seqAllocator: { state.videoSeqCounter.next() },
                             onEncodedFrame: { isIDR, isHEVC, ptsUs, seq, annexB in
+                                state.lock.lock()
+                                state.videoStartupRecovery.encodedFrame(generation: encoderGeneration)
+                                state.lock.unlock()
                                 let payload = StreamProtocol.encodeVideoFrame(
                                     isIDR: isIDR,
                                     isHEVC: isHEVC,
@@ -523,6 +528,9 @@ final class StreamServerRuntime {
                         preferHEVC: curCfg.preferHEVC,
                         seqAllocator: { state.videoSeqCounter.next() },
                         onEncodedFrame: { isIDR, isHEVC, ptsUs, seq, annexB in
+                            state.lock.lock()
+                            state.videoStartupRecovery.encodedFrame(generation: encoderGeneration)
+                            state.lock.unlock()
                             let payload = StreamProtocol.encodeVideoFrame(
                                 isIDR: isIDR,
                                 isHEVC: isHEVC,
@@ -729,6 +737,7 @@ final class StreamServerRuntime {
                     let delta = state.cfg.applyVideoConfigPayload(body)
                     let requested = state.cfg
                     if delta.reinitVideo || delta.audioChanged {
+                        state.videoStartupRecovery.resetBudget()
                         state.configDirty = true
                         state.forceIDR = true
                     } else {
@@ -909,6 +918,7 @@ final class StreamServerRuntime {
             let needBitrate = state.bitrateDirty
             let needInputBlock = state.inputBlockDirty
             let needIDR = state.forceIDR
+            let videoRecovery = state.videoStartupRecovery.poll(nowNs: DispatchTime.now().uptimeNanoseconds)
             let curCfg = state.cfg
             let curGeom = state.activeGeometry
             let curEnc = state.encoder
@@ -941,6 +951,18 @@ final class StreamServerRuntime {
                     break
                 }
                 continue
+            }
+            if videoRecovery == .rebuild {
+                fputs("[capture-recovery] no encoded video within 3s; rebuilding capture/encoder inside current session\n", stderr)
+                fflush(stderr)
+                if !startMedia(curCfg) { captureFailed = true; break }
+                continue
+            }
+            if videoRecovery == .exhausted {
+                fputs("[capture-recovery] encoded video recovery exhausted after two rebuilds\n", stderr)
+                fflush(stderr)
+                captureFailed = true
+                break
             }
             if needBitrate {
                 curEnc?.setBitrate(curCfg.effectiveBitrateBps)

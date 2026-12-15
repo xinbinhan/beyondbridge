@@ -12,8 +12,12 @@ final class VideoEncoder {
     let isHEVC: Bool
     private var currentBitrateBps: Int
     private let lock = NSLock()
+    // Serialize VT operations, but never hold the state lock across a VT call:
+    // property updates and frame completion may synchronously enter callbacks.
+    private let operationLock = NSLock()
     private var seqCounter: UInt32 = 0
     private var closed = false
+    private var lastEncodeError: OSStatus = noErr
 
     typealias FrameCallback = (_ isIDR: Bool, _ isHEVC: Bool, _ ptsUs: UInt64, _ seq: UInt32, _ annexB: Data) -> Void
     private let onEncodedFrame: FrameCallback
@@ -94,10 +98,12 @@ final class VideoEncoder {
 
     func setBitrate(_ bitrateBps: Int) {
         let clamped = max(500_000, min(bitrateBps, 100_000_000))
+        operationLock.lock()
+        defer { operationLock.unlock() }
         lock.lock()
-        defer { lock.unlock() }
-        guard !closed, let s = session, currentBitrateBps != clamped else { return }
+        guard !closed, let s = session, currentBitrateBps != clamped else { lock.unlock(); return }
         currentBitrateBps = clamped
+        lock.unlock()
         VTSessionSetProperty(s, key: kVTCompressionPropertyKey_AverageBitRate, value: NSNumber(value: clamped))
         let bytesPerSec = max(125_000, (clamped / 8) * 3 / 2)
         VTSessionSetProperty(
@@ -108,6 +114,8 @@ final class VideoEncoder {
     }
 
     func encode(pixelBuffer: CVPixelBuffer, pts: CMTime, forceKeyFrame: Bool) {
+        operationLock.lock()
+        defer { operationLock.unlock() }
         lock.lock()
         let isClosed = closed
         let s = session
@@ -119,7 +127,7 @@ final class VideoEncoder {
             frameProps = [kVTEncodeFrameOptionKey_ForceKeyFrame: kCFBooleanTrue!]
         }
         let duration = CMTime(value: 1, timescale: Int32(fps))
-        VTCompressionSessionEncodeFrame(
+        let status = VTCompressionSessionEncodeFrame(
             s,
             imageBuffer: pixelBuffer,
             presentationTimeStamp: pts,
@@ -128,9 +136,16 @@ final class VideoEncoder {
             sourceFrameRefcon: nil,
             infoFlagsOut: nil
         )
+        if status != noErr && status != lastEncodeError {
+            fputs("[encoder] encode rejected status=\(status) size=\(width)x\(height)\n", stderr)
+            fflush(stderr)
+        }
+        lastEncodeError = status
     }
 
     func close() {
+        operationLock.lock()
+        defer { operationLock.unlock() }
         lock.lock()
         if closed {
             lock.unlock()

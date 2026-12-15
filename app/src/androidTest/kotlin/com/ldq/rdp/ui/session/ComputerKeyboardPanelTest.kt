@@ -31,6 +31,44 @@ class ComputerKeyboardPanelTest {
   @Test fun phonePortrait() = render(360, 760, false, "phone-portrait")
   @Test fun phoneLandscape() = render(760, 360, false, "phone-landscape")
   @Test fun foldableMac() = render(820, 730, true, "foldable-mac")
+  @Test fun controlButtonRequiresLongPressToMove() = verifyFloatingButton(FloatingSessionButton.CONTROL)
+  @Test fun keyboardButtonRequiresLongPressToMove() = verifyFloatingButton(FloatingSessionButton.KEYBOARD)
+
+  private fun verifyFloatingButton(button: FloatingSessionButton) {
+    var x by mutableFloatStateOf(10f)
+    var y by mutableFloatStateOf(10f)
+    var dragging by mutableStateOf(false)
+    var clicks = 0
+    var dragEnds = 0
+    rule.setContent {
+      LdqRemoteTheme(themeMode = AppThemeMode.DARK) {
+        Box(Modifier.requiredSize(360.dp, 760.dp)) {
+          DraggableFloatingIconButton(
+            buttonId = button, bounds = FloatingButtonBoundsPx(0f, 300f, 0f, 700f),
+            targetLeftPx = x, targetTopPx = y, isAnyButtonDragging = dragging,
+            glyph = com.ldq.rdp.ui.components.MinimalGlyph.CONTROL_PANEL,
+            overlayKey = "floating-test", overlayRegistry = remember { OverlayBoundsRegistry() },
+            containerColor = Color.DarkGray, iconTint = Color.White, borderColor = Color.Gray,
+            onDragStart = { dragging = true },
+            onDragTo = { xf, yf -> x = xf * 300f; y = yf * 700f },
+            onDragEnd = { dragging = false; dragEnds++ }, onClick = { clicks++ },
+            modifier = Modifier.testTag("floating-test"),
+          )
+        }
+      }
+    }
+    rule.onNodeWithTag("floating-test").performTouchInput { click() }
+    rule.runOnIdle { assertEquals(1, clicks) }
+    rule.onNodeWithTag("floating-test").performTouchInput { swipe(center, center + androidx.compose.ui.geometry.Offset(80f, 60f), 100) }
+    rule.runOnIdle { assertEquals(10f, x, 1f); assertEquals(10f, y, 1f); assertEquals(1, clicks) }
+    rule.onNodeWithTag("floating-test").performTouchInput {
+      down(center); advanceEventTime(700)
+      moveBy(androidx.compose.ui.geometry.Offset(100f, 70f)); up()
+    }
+    rule.runOnIdle { assertTrue(x > 50 && y > 40); assertEquals(1, dragEnds); assertEquals(1, clicks) }
+    rule.onNodeWithTag("floating-test").performTouchInput { click() }
+    rule.runOnIdle { assertEquals(2, clicks) }
+  }
 
   @Test fun hudLongPressDragPersistsAndFitsRotatedViewport() {
     val context = InstrumentationRegistry.getInstrumentation().targetContext

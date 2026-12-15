@@ -107,5 +107,9 @@ let package = Package(
             name: "LdqStreamerCoreTests",
             dependencies: ["LdqStreamerCore"]
         ),
+        .testTarget(
+            name: "LdqStreamerEncoderTests",
+            dependencies: ["ldq-remote-streamer"]
+        ),
     ]
 )

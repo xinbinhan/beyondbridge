@@ -137,6 +137,7 @@ class DirectStreamEngine(
   @Volatile private var videoSeqGate = VideoSequenceGateState()
   @Volatile private var lastIdrRequestElapsedMs: Long = 0L
   @Volatile private var videoInfoReceived: Boolean = false
+  @Volatile private var videoReconfigureDeadlineElapsedMs: Long = 0L
   @Volatile private var clientAudioMuted: Boolean = false
 
   private val audioPlayer = RemoteAudioPlayer()
@@ -680,6 +681,7 @@ class DirectStreamEngine(
     pendingMovePacked.set(-1L)
     moveDrainScheduled.set(false)
     videoInfoReceived = false
+    videoReconfigureDeadlineElapsedMs = 0L
     needIdrAfterConfig = true
     videoSeqGate = VideoSequenceGateState(needIdr = true, lastFedSeq = -1L)
     lastIdrRequestElapsedMs = 0L
@@ -1447,6 +1449,10 @@ class DirectStreamEngine(
           DirectStreamProtocol.MSG_VIDEO_INFO -> {
             val info = DirectStreamProtocol.parseVideoInfo(pkt.payload) ?: continue
             val isFirstVideoInfo = !videoInfoReceived
+            if (!isFirstVideoInfo) {
+              videoReconfigureDeadlineElapsedMs = SystemClock.elapsedRealtime() + 20_000L
+              Log.i(TAG, "Video configuration changed to ${info.streamWidth}x${info.streamHeight}; allowing bounded in-session capture recovery")
+            }
             videoInfoReceived = true
             sessionEstablished = true
             transientReconnectAttempts = 0
@@ -1504,6 +1510,7 @@ class DirectStreamEngine(
 
           DirectStreamProtocol.MSG_VIDEO_FRAME -> {
             val frame = DirectStreamProtocol.parseVideoFrame(pkt.payload) ?: continue
+            if (frame.isIdr) videoReconfigureDeadlineElapsedMs = 0L
             rxVideoFramesCounter.incrementAndGet()
             val t0 = System.nanoTime()
             feedDecoder(frame)
@@ -2055,7 +2062,8 @@ class DirectStreamEngine(
         }
         if (!netemActive &&
           curProf != null && curProf.transportMode != TransportMode.DIRECT_TCP &&
-          (tunnelDisconnected || (videoInfoReceived && consecutiveZeroVideoSecs >= 8)) &&
+          shouldReconnectForVideoBlackout(tunnelDisconnected, videoInfoReceived, consecutiveZeroVideoSecs,
+            SystemClock.elapsedRealtime(), videoReconfigureDeadlineElapsedMs) &&
           !routeSwitchInFlight && (now - lastAutoRouteSwitchMs >= 15_000L)
         ) {
           val failoverTarget = selectFailoverRouteTarget(
