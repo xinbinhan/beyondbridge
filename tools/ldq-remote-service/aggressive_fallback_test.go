@@ -15,7 +15,7 @@ import (
 // response, while opening a client socket pool does create a reachable pinhole.
 // All packets stay on loopback; public STUN and signaling are disabled.
 func TestAggressiveDualHardSymFallback(t *testing.T) {
-	for _, scenario := range []string{"fallback", "host_pool_success", "cancel_after_host_pool"} {
+	for _, scenario := range []string{"fallback", "host_pool_success", "late_host_pool_success", "second_client_pool_success", "cancel_after_host_pool", "cancel_after_client_pool"} {
 		t.Run(scenario, func(t *testing.T) {
 			host, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)})
 			if err != nil {
@@ -46,7 +46,7 @@ func TestAggressiveDualHardSymFallback(t *testing.T) {
 					if !ok || !allowResponse.Load() || pkt.Type != MsgPunchPing {
 						continue
 					}
-					if scenario == "fallback" && pkt.PunchID != hardPunchID.Load().(string) {
+					if (scenario == "fallback" || scenario == "second_client_pool_success") && pkt.PunchID != hardPunchID.Load().(string) {
 						continue
 					}
 					pkt.Type = MsgPunchPong
@@ -60,6 +60,7 @@ func TestAggressiveDualHardSymFallback(t *testing.T) {
 			}()
 			defer func() { _ = host.Close(); wg.Wait() }()
 			var actions []string
+			hostRounds, clientRounds := 0, 0
 			result, _ := orchestrateAggressivePunchV4(ctx, aggressiveOrchestratorConfig{
 				BindIP: "127.0.0.1", Room: room, ClientFP: clientFP,
 				ExpectedHostFP: hostFP, PunchSecret: secret,
@@ -71,14 +72,28 @@ func TestAggressiveDualHardSymFallback(t *testing.T) {
 				},
 				SendPunchCoord: func(plan AggressivePunchPlan, _ bool) {
 					actions = append(actions, plan.Action)
+					if plan.Action == "host_pool" {
+						hostRounds++
+					}
+					if plan.Action == "hard_sym" {
+						clientRounds++
+					}
 					if plan.Action == "hard_sym" {
 						hardPunchID.Store(plan.PunchID)
+						if scenario == "fallback" || (scenario == "second_client_pool_success" && clientRounds == 2) {
+							allowResponse.Store(true)
+						}
+					}
+					if scenario == "late_host_pool_success" && hostRounds == 4 {
 						allowResponse.Store(true)
 					}
 					if scenario == "host_pool_success" {
 						allowResponse.Store(true)
 					}
 					if scenario == "cancel_after_host_pool" {
+						cancel()
+					}
+					if scenario == "cancel_after_client_pool" && plan.Action == "hard_sym" {
 						cancel()
 					}
 				},
@@ -91,7 +106,7 @@ func TestAggressiveDualHardSymFallback(t *testing.T) {
 				if result == nil {
 					t.Fatalf("reverse-only strategy gave up without a working client-pool fallback; actions=%v", actions)
 				}
-				want := []string{"host_pool", "host_pool", "host_pool", "host_pool", "hard_sym"}
+				want := []string{"host_pool", "hard_sym"}
 				if !reflect.DeepEqual(actions, want) {
 					t.Fatalf("actions=%v, want %v", actions, want)
 				}
@@ -101,6 +116,18 @@ func TestAggressiveDualHardSymFallback(t *testing.T) {
 			case "host_pool_success":
 				if result == nil || !reflect.DeepEqual(actions, []string{"host_pool"}) {
 					t.Fatalf("successful strategy must not escalate: actions=%v result=%v", actions, result)
+				}
+			case "late_host_pool_success", "second_client_pool_success":
+				want := []string{"host_pool", "hard_sym", "host_pool", "host_pool", "host_pool"}
+				if scenario == "second_client_pool_success" {
+					want = append(want, "hard_sym")
+				}
+				if result == nil || !reflect.DeepEqual(actions, want) {
+					t.Fatalf("remaining strategy budget must be retained: actions=%v want=%v result=%v", actions, want, result)
+				}
+			case "cancel_after_client_pool":
+				if result != nil || !reflect.DeepEqual(actions, []string{"host_pool", "hard_sym"}) {
+					t.Fatalf("canceled client pool must not escalate: actions=%v result=%v", actions, result)
 				}
 			case "cancel_after_host_pool":
 				if result != nil || !reflect.DeepEqual(actions, []string{"host_pool"}) {

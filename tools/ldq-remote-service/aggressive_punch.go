@@ -2047,18 +2047,27 @@ func orchestrateAggressivePunchV4(ctx context.Context, cfg aggressiveOrchestrato
 		case (hostIsHardSym || hostIsEasySym) && !clientIsHardSym:
 			runHostPoolRounds(3)
 		case hostIsHardSym && clientIsHardSym:
-			runHostPoolRounds(4)
-			// NAT classifications can be stale or depend on the signaling egress.
-			// Four missed reverse scans do not prove a client-side socket pool
-			// cannot connect. Try the complementary direction before giving up,
-			// keeping the existing packet/socket limits and caller deadline.
+			// Keep the fast reverse path first, but do not spend four rounds
+			// trusting a potentially stale or egress-dependent NAT classification.
+			// Interleave the complementary direction after the first miss without
+			// increasing either direction's round, socket, or packet budget.
+			runHostPoolRounds(1)
+			if poolWon == nil && !aborted() {
+				log.Printf("%s [punch-fallback] dual hard_sym first reverse scan missed; trying client socket pool early", logPrefix)
+				pauseBetweenRounds()
+				refreshHostNat()
+				poolWon = tryPoolStep("hard_sym", aggressiveP2POnlyHardSymPoolSize, hostPoolScanSpan, 0, 1, hostPoolRoundDur)
+			}
+			for rd := 2; rd <= 4 && poolWon == nil && !aborted(); rd++ {
+				pauseBetweenRounds()
+				refreshHostNat()
+				poolWon = tryReverseStep("host_pool", hostPoolScanSpan, 0, rd, hostPoolRoundDur)
+			}
 			if poolWon == nil && !aborted() {
 				log.Printf("%s [punch-fallback] dual hard_sym reverse rounds exhausted; trying client socket pool", logPrefix)
-				for rd := 1; rd <= 2 && poolWon == nil && !aborted(); rd++ {
-					pauseBetweenRounds()
-					refreshHostNat()
-					poolWon = tryPoolStep("hard_sym", aggressiveP2POnlyHardSymPoolSize, hostPoolScanSpan, 0, rd, hostPoolRoundDur)
-				}
+				pauseBetweenRounds()
+				refreshHostNat()
+				poolWon = tryPoolStep("hard_sym", aggressiveP2POnlyHardSymPoolSize, hostPoolScanSpan, 0, 2, hostPoolRoundDur)
 			}
 		case clientIsHardSym || clientIsEasySym:
 			for rd := 1; rd <= 2 && poolWon == nil && !aborted(); rd++ {
