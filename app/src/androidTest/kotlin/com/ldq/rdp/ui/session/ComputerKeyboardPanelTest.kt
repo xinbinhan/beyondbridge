@@ -21,6 +21,7 @@ import com.ldq.rdp.ui.theme.AppThemeMode
 import com.ldq.rdp.ui.theme.LdqRemoteTheme
 import java.io.File
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 
@@ -68,6 +69,16 @@ class ComputerKeyboardPanelTest {
     else rule.onNodeWithText("Esc").assertIsDisplayed()
     rule.onNodeWithText("Space").assertIsDisplayed()
     rule.onNodeWithText("→").assertIsDisplayed()
+    val normalHeight = rule.onNodeWithTag("keyboard").fetchSemanticsNode().boundsInRoot.height
+    rule.onNodeWithText("放大").performClick()
+    rule.onNodeWithText("缩小").assertIsDisplayed()
+    val expandedHeight = rule.onNodeWithTag("keyboard").fetchSemanticsNode().boundsInRoot.height
+    assertTrue("Expand must increase actual keyboard height ($normalHeight -> $expandedHeight)", expandedHeight > normalHeight + 20f)
+    rule.onNodeWithText("Space").assertIsDisplayed()
+    rule.onNodeWithText("→").assertIsDisplayed()
+    save("$name-expanded")
+    rule.onNodeWithText("缩小").performClick()
+    assertEquals(normalHeight, rule.onNodeWithTag("keyboard").fetchSemanticsNode().boundsInRoot.height, 1f)
     rule.onNodeWithText("画面▼").assertIsNotEnabled()
     rule.onNodeWithText("画面▲").performClick()
     rule.runOnIdle { assertEquals(1, panSteps); assertEquals(emptyList<Pair<Int, Boolean>>(), sent) }

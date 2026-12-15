@@ -51,8 +51,9 @@ internal fun ComputerKeyboardPanel(
   val rows = remember(tab, isMacOsHost, compact) { computerKeyboardRows(tab == 2, isMacOsHost, compact, tab == 1) }
   // Six rows always remain visible, including in landscape; resizing never changes the desktop.
   val panelHeight = (configuration.screenHeightDp * if (expandedHeight) 0.72f else 0.55f)
-    .coerceIn(196f, 380f).dp
-  val keyHeight = ((panelHeight - 89.dp) / 6f).coerceIn(20.dp, 54.dp)
+    .coerceIn(196f, if (expandedHeight) 520f else 380f).dp
+  val keyHeight = ((panelHeight - 89.dp) / 6f)
+    .coerceIn(20.dp, if (expandedHeight) 72.dp else 54.dp)
   Surface(
     modifier = modifier.fillMaxWidth(),
     border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
