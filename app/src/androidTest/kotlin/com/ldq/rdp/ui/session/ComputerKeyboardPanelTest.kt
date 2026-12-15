@@ -58,6 +58,10 @@ class ComputerKeyboardPanelTest {
       assertEquals(screen.left, panel.left, 1f)
       assertEquals(screen.right, panel.right, 1f)
       assertEquals(screen.bottom, panel.bottom, 1f)
+      val bitmap = rule.onNodeWithTag("preview").captureToImage().asAndroidBitmap()
+      val middleY = ((panel.center.y - screen.top).toInt()).coerceIn(0, bitmap.height - 1)
+      assertTrue("left background must reach screen edge", bitmap.getPixel(1, middleY) != android.graphics.Color.BLACK)
+      assertTrue("right background must reach screen edge", bitmap.getPixel(bitmap.width - 2, middleY) != android.graphics.Color.BLACK)
       val esc = rule.onNodeWithText("Esc").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
       assertTrue("keys must still avoid cutout", esc.left >= screen.left + leftInset)
       rule.onNodeWithText("Space").assertIsDisplayed()
