@@ -54,12 +54,12 @@ class ComputerKeyboardPanelTest {
     }
     fun verifyFullscreen() {
       val root = rule.onNodeWithTag("preview").fetchSemanticsNode().boundsInRoot
-      val page = rule.onNodeWithTag("file-transfer-content").fetchSemanticsNode().boundsInRoot
+      val page = rule.onNodeWithTag("file-transfer-content", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
       assertEquals(root.left, page.left, 1f)
       assertEquals(root.top, page.top, 1f)
       assertEquals(root.right, page.right, 1f)
       assertEquals(root.bottom, page.bottom, 1f)
-      rule.onNodeWithText("返回桌面").assertIsDisplayed()
+      rule.onNodeWithText("返回桌面", useUnmergedTree = true).assertIsDisplayed()
     }
     verifyFullscreen()
     save("file-transfer-landscape-fullscreen")
@@ -68,7 +68,7 @@ class ComputerKeyboardPanelTest {
     save("file-transfer-portrait-fullscreen")
     rule.runOnIdle { immersive = false }
     val root = rule.onNodeWithTag("preview").fetchSemanticsNode().boundsInRoot
-    val page = rule.onNodeWithTag("file-transfer-content").fetchSemanticsNode().boundsInRoot
+    val page = rule.onNodeWithTag("file-transfer-content", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
     assertEquals(root.top + 72f, page.top, 1f)
     assertEquals(root.right - 48f, page.right, 1f)
     assertEquals(root.bottom - 24f, page.bottom, 1f)
