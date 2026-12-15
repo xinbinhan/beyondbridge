@@ -59,6 +59,7 @@ class ComputerKeyboardPanelTest {
     }
     rule.onNodeWithTag("floating-test").performTouchInput { click() }
     rule.runOnIdle { assertEquals(1, clicks) }
+    val originalBounds = rule.onNodeWithTag("floating-test").fetchSemanticsNode().boundsInRoot
     rule.onNodeWithTag("floating-test").performTouchInput { swipe(center, center + androidx.compose.ui.geometry.Offset(80f, 60f), 100) }
     rule.runOnIdle { assertEquals(10f, x, 1f); assertEquals(10f, y, 1f); assertEquals(1, clicks) }
     rule.onNodeWithTag("floating-test").performTouchInput {
@@ -66,6 +67,7 @@ class ComputerKeyboardPanelTest {
       moveBy(androidx.compose.ui.geometry.Offset(100f, 70f)); up()
     }
     rule.runOnIdle { assertTrue(x > 50 && y > 40); assertEquals(1, dragEnds); assertEquals(1, clicks) }
+    assertTrue(rule.onNodeWithTag("floating-test").fetchSemanticsNode().boundsInRoot.left > originalBounds.left + 40)
     rule.onNodeWithTag("floating-test").performTouchInput { click() }
     rule.runOnIdle { assertEquals(2, clicks) }
   }

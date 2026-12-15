@@ -5996,8 +5996,9 @@ internal fun DraggableFloatingIconButton(
   val liveOnClick = rememberUpdatedState(onClick)
 
   Box(
-    modifier = modifier
+    modifier = Modifier
       .offset { placedOffset }
+      .then(modifier)
       .size(42.dp)
       .drawBehind {
         // Draw a pure circular outer halo outside the translucent rim instead of Surface shadowElevation,
