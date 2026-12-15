@@ -1,4 +1,5 @@
 import ApplicationServices
+import AppKit
 import CoreGraphics
 import Foundation
 import LdqStreamerCore
@@ -399,6 +400,18 @@ final class InputInjector {
         ensureAccessibilityWarningLogged()
         let ops = MacKeymap.planTextInjectionOps(text)
         guard !ops.isEmpty else { return }
+
+        if NestedRdpTextPolicy.needsUnicodeKeyboardMode(
+            bundleIdentifier: NSWorkspace.shared.frontmostApplication?.bundleIdentifier,
+            text: text
+        ) {
+            // Microsoft's documented shortcut selects Unicode mode (not a toggle).
+            // In scancode mode a Chinese event's fallback virtual key can become
+            // an ASCII letter in the nested Windows session. Do not use clipboard
+            // replacement, which depends on RDP clipboard redirection being enabled.
+            pressKey(keyCode: 0x20, flags: [.maskControl, .maskCommand]) // Ctrl+Cmd+U
+            usleep(20_000)
+        }
 
         lock.lock()
         let flags = activeModifierFlags

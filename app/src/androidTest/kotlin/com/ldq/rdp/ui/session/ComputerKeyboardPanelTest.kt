@@ -34,6 +34,7 @@ class ComputerKeyboardPanelTest {
   private fun render(width: Int, height: Int, mac: Boolean, name: String) {
     val sent = mutableListOf<Pair<Int, Boolean>>()
     var held by mutableStateOf(SoftKeyboardHeldModifiers())
+    var panSteps by mutableIntStateOf(0)
     val controller = AccessoryKeyController(
       sendKey = { key, down -> sent.add(key.code to down) },
       sendText = {},
@@ -51,6 +52,10 @@ class ComputerKeyboardPanelTest {
               controller = controller,
               heldModifiers = held,
               isMacOsHost = mac,
+              canPanUp = panSteps < 2,
+              canPanDown = panSteps > 0,
+              onManualPanUp = { panSteps++ },
+              onManualPanDown = { panSteps-- },
               onUseSystemKeyboard = {},
               onDismiss = {},
               modifier = Modifier.align(Alignment.BottomCenter).testTag("keyboard"),
@@ -63,6 +68,11 @@ class ComputerKeyboardPanelTest {
     else rule.onNodeWithText("Esc").assertIsDisplayed()
     rule.onNodeWithText("Space").assertIsDisplayed()
     rule.onNodeWithText("→").assertIsDisplayed()
+    rule.onNodeWithText("画面▼").assertIsNotEnabled()
+    rule.onNodeWithText("画面▲").performClick()
+    rule.runOnIdle { assertEquals(1, panSteps); assertEquals(emptyList<Pair<Int, Boolean>>(), sent) }
+    rule.onNodeWithText("画面▼").assertIsEnabled().performClick()
+    rule.runOnIdle { assertEquals(0, panSteps) }
     save("$name-main")
     if (width < 600) {
       rule.onNodeWithText("功能符号").performClick()

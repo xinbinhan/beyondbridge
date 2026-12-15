@@ -25,6 +25,10 @@ internal fun ComputerKeyboardPanel(
   isMacOsHost: Boolean,
   onUseSystemKeyboard: () -> Unit,
   onDismiss: () -> Unit,
+  canPanUp: Boolean = false,
+  canPanDown: Boolean = false,
+  onManualPanUp: () -> Unit = {},
+  onManualPanDown: () -> Unit = {},
   modifier: Modifier = Modifier,
 ) {
   val modifiers = remember(controller) { ComputerKeyboardModifiers(controller) }
@@ -48,7 +52,7 @@ internal fun ComputerKeyboardPanel(
   // Six rows always remain visible, including in landscape; resizing never changes the desktop.
   val panelHeight = (configuration.screenHeightDp * if (expandedHeight) 0.72f else 0.55f)
     .coerceIn(196f, 380f).dp
-  val keyHeight = ((panelHeight - 58.dp) / 6f).coerceIn(24.dp, 54.dp)
+  val keyHeight = ((panelHeight - 89.dp) / 6f).coerceIn(20.dp, 54.dp)
   Surface(
     modifier = modifier.fillMaxWidth(),
     border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
@@ -71,6 +75,12 @@ internal fun ComputerKeyboardPanel(
           Text("输入法", fontSize = 11.sp)
         }
         TextButton(modifier = Modifier.width(36.dp), onClick = onDismiss, contentPadding = PaddingValues(0.dp)) { Text("收起", fontSize = 11.sp) }
+      }
+      Row(Modifier.fillMaxWidth().height(28.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text("画面位置", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Spacer(Modifier.weight(1f))
+        TextButton(onClick = onManualPanUp, enabled = canPanUp, contentPadding = PaddingValues(horizontal = 8.dp)) { Text("画面▲", fontSize = 11.sp) }
+        TextButton(onClick = onManualPanDown, enabled = canPanDown, contentPadding = PaddingValues(horizontal = 8.dp)) { Text("画面▼", fontSize = 11.sp) }
       }
       rows.forEach { row ->
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(3.dp)) {

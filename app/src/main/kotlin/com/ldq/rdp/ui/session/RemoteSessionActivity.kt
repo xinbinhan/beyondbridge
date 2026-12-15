@@ -170,6 +170,7 @@ import com.ldq.rdp.input.CustomShortcutCatalog
 import com.ldq.rdp.input.CustomShortcutItem
 import com.ldq.rdp.input.ConnectedPeripheral
 import com.ldq.rdp.input.ImeViewportPanCalculator
+import com.ldq.rdp.input.resolveKeyboardViewportOcclusion
 import com.ldq.rdp.input.PointerCaptureController
 import com.ldq.rdp.input.RdpAccessibilityService
 import com.ldq.rdp.input.RdpInputSessionBridge
@@ -1669,6 +1670,7 @@ private fun RemoteSessionScreen(
   var showFileTransferPage by remember { mutableStateOf(false) }
   var showShortcutEditor by remember { mutableStateOf(false) }
   var showComputerKeyboard by remember { mutableStateOf(false) }
+  var computerKeyboardHeightPx by remember { mutableIntStateOf(0) }
   var showPortForwardDialog by remember { mutableStateOf(false) }
   var editingPortForwardRule by remember { mutableStateOf<PortForwardRule?>(null) }
   var showAccessibilityGuide by remember { mutableStateOf(false) }
@@ -1961,6 +1963,11 @@ private fun RemoteSessionScreen(
     val imeTargetBottomPx = WindowInsets.imeAnimationTarget.getBottom(imeDensity).toFloat()
     val imeSourceBottomPx = WindowInsets.imeAnimationSource.getBottom(imeDensity).toFloat()
     val imeVisible = imeBottomPx > 0f
+    val computerKeyboardVisible = showComputerKeyboard && !viewOnly && isConnected && !isFloatingMode && !toolbarExpanded
+    val keyboardOcclusion = resolveKeyboardViewportOcclusion(
+      imeBottomPx, imeTargetBottomPx, imeSourceBottomPx,
+      computerKeyboardVisible, computerKeyboardHeightPx,
+    )
     val isSessionEndedOrError = sessionState is RdpSessionState.Disconnected || sessionState is RdpSessionState.Error
     LaunchedEffect(viewOnly, isSessionEndedOrError, toolbarExpanded, softKeyboardActive) {
       if (viewOnly || isSessionEndedOrError || toolbarExpanded || softKeyboardActive) showComputerKeyboard = false
@@ -2019,9 +2026,9 @@ private fun RemoteSessionScreen(
     val panAnimatable = remember { Animatable(0f) }
 
     val imePhase = ImeViewportPanCalculator.resolveImeInsetsPhase(
-      imeBottomPx = imeBottomPx,
-      imeTargetBottomPx = imeTargetBottomPx,
-      imeSourceBottomPx = imeSourceBottomPx,
+      imeBottomPx = keyboardOcclusion.bottomPx,
+      imeTargetBottomPx = keyboardOcclusion.targetPx,
+      imeSourceBottomPx = keyboardOcclusion.sourcePx,
       rememberedOpenImeHeightPx = lastOpenImeHeightPx,
       prevImeBottomPx = prevImeBottomPx,
     )
@@ -2045,7 +2052,7 @@ private fun RemoteSessionScreen(
       standaloneAccessoryFallbackVisible = standaloneAccessoryFallbackVisible,
     )
     val defaultPcBarHeightPx = with(imeDensity) { 40.dp.roundToPx() }
-    val effectivePcBarHeightPx = if (toolbarExpanded || viewOnly) {
+    val effectivePcBarHeightPx = if (toolbarExpanded || viewOnly || computerKeyboardVisible) {
       0f
     } else {
       rememberedPcBarHeightPx.takeIf { it > 0 }?.toFloat() ?: defaultPcBarHeightPx.toFloat()
@@ -2071,9 +2078,9 @@ private fun RemoteSessionScreen(
       val cwPx = with(imeDensity) { maxWidth.toPx() }
       val chPx = with(imeDensity) { maxHeight.toPx() }
       LaunchedEffect(cwPx.roundToInt(), chPx.roundToInt(), isConnected, profile.hostOs,
-        profile.width, profile.height, isFloatingMode, imeVisible, extendState.enabled) {
+        profile.width, profile.height, isFloatingMode, imeVisible, computerKeyboardVisible, extendState.enabled) {
         if (DeviceDisplayResolver.adaptsToViewer(profile)
-          && !isFloatingMode && !imeVisible && !extendState.enabled) {
+          && !isFloatingMode && !imeVisible && !computerKeyboardVisible && !extendState.enabled) {
           onViewerViewportChanged(cwPx.roundToInt(), chPx.roundToInt())
         }
       }
@@ -2146,7 +2153,7 @@ private fun RemoteSessionScreen(
         computedMaxPanPx,
         caretState.valid,
       ) {
-        prevImeBottomPx = imeBottomPx
+        prevImeBottomPx = keyboardOcclusion.bottomPx
         if (imePhase.isOpening && imePhase.fullImeHeightPx > 0f) {
           lastOpenImeHeightPx = imePhase.fullImeHeightPx
           lastOpenRestingPanPx = desiredRestingPanPx
@@ -2179,6 +2186,7 @@ private fun RemoteSessionScreen(
           wasCaretValid = false
           hasSettledOpen = false
         } else if (!imeVisible && !imePhase.isOpening && !imePhase.isClosing) {
+          manualPanDeltaPx = 0f
           lastOpenImeHeightPx = 0f
           lastOpenRestingPanPx = 0f
           wasCaretValid = false
@@ -2538,14 +2546,16 @@ private fun RemoteSessionScreen(
     }
 
     if (!isFloatingMode && !toolbarExpanded && !showFileTransferPage) {
-      val reservedAccessoryBarHeightPx = if ((softKeyboardActive || imeEngaged || imePhase.isClosing) && !viewOnly) {
+      val reservedAccessoryBarHeightPx = if (computerKeyboardVisible) {
+        computerKeyboardHeightPx
+      } else if ((softKeyboardActive || imeEngaged || imePhase.isClosing) && !viewOnly) {
         rememberedPcBarHeightPx.takeIf { it > 0 } ?: defaultPcBarHeightPx
       } else {
         0
       }
       DraggableSessionFloatingButtons(
         isConnected = isConnected,
-        keyboardActive = softKeyboardActive || imeVisible,
+        keyboardActive = softKeyboardActive || imeVisible || computerKeyboardVisible,
         viewOnly = viewOnly,
         accessoryBarHeightPx = reservedAccessoryBarHeightPx,
         accessoryRevealFraction = accessoryBarRevealFraction,
@@ -2555,7 +2565,10 @@ private fun RemoteSessionScreen(
           panelAnchorYFraction = yf
           toolbarExpanded = true
         },
-        onToggleKeyboard = { onToggleSoftKeyboard(!(softKeyboardActive || imeVisible)) },
+        onToggleKeyboard = {
+          if (computerKeyboardVisible) { showComputerKeyboard = false; onRestoreCanvasFocus() }
+          else onToggleSoftKeyboard(!(softKeyboardActive || imeVisible))
+        },
       )
     }
 
@@ -4055,12 +4068,24 @@ private fun RemoteSessionScreen(
       }
     }
 
-    if (showComputerKeyboard && !viewOnly && isConnected && !isFloatingMode) {
+    if (computerKeyboardVisible) {
       BackHandler { showComputerKeyboard = false }
       ComputerKeyboardPanel(
         controller = accessoryKeyController,
         heldModifiers = heldModifiers,
         isMacOsHost = profile.isMacOsHost,
+        canPanUp = maxPanPx > 0f && currentTargetPanPx < maxPanPx - 1f,
+        canPanDown = maxPanPx > 0f && currentTargetPanPx > 1f,
+        onManualPanUp = {
+          manualPanDeltaPx = ImeViewportPanCalculator.applyManualPanStep(
+            currentAutoPanPx, manualPanDeltaPx, with(imeDensity) { 80.dp.toPx() }, maxPanPx,
+          )
+        },
+        onManualPanDown = {
+          manualPanDeltaPx = ImeViewportPanCalculator.applyManualPanStep(
+            currentAutoPanPx, manualPanDeltaPx, -with(imeDensity) { 80.dp.toPx() }, maxPanPx,
+          )
+        },
         onUseSystemKeyboard = {
           showComputerKeyboard = false
           onToggleSoftKeyboard(true)
@@ -4071,6 +4096,7 @@ private fun RemoteSessionScreen(
         },
         modifier = Modifier
           .align(Alignment.BottomCenter)
+          .onSizeChanged { computerKeyboardHeightPx = it.height }
           .safeDrawingPadding()
           .registerBlockingOverlay(overlayRegistry, "computer_keyboard"),
       )
