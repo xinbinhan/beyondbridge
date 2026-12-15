@@ -23,3 +23,9 @@ jobs:
       - name: Check fallback cancellation and socket ownership with race detector
         working-directory: tools/ldq-remote-service
         run: go test -race . -run '^TestAggressiveDualHardSymFallback$' -count=1 -timeout 2m
+      - name: Verify media recovery and authenticated liveness
+        working-directory: tools/ldq-remote-service
+        run: go test . -run 'TestP2PMedia|TestMediaMuxCipherReplayAndOutOfOrder' -count=1 -timeout 3m
+      - name: Verify independent heartbeat under blocked video delivery
+        working-directory: tools/ldq-remote-service
+        run: go test -race . -run 'TestP2PMediaHeartbeatSurvivesBlockedConsumer|TestP2PMediaHostIdleTimeout' -count=1 -timeout 1m

@@ -400,6 +400,66 @@ func TestP2PMediaHostIdleTimeout(t *testing.T) {
 	}
 }
 
+func TestP2PMediaHeartbeatSurvivesBlockedConsumer(t *testing.T) {
+	uHost, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer uHost.Close()
+	uCli, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer uCli.Close()
+	muxHost, muxCli := newMediaMuxPacketConn(uHost), newMediaMuxPacketConn(uCli)
+	hostCipher, clientCipher, cleanup := makeTestCipherPair(t, muxHost, muxCli, uHost.LocalAddr().(*net.UDPAddr))
+	defer cleanup()
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	mh := newP2PMediaHost(ctx, muxHost, hostCipher, uCli.LocalAddr().(*net.UDPAddr), 0, 2_000_000, nil, nil, nil, nil, nil)
+	defer mh.Close()
+	timedOut := make(chan struct{}, 1)
+	mh.SetIdleTimeout(1200*time.Millisecond, func() { timedOut <- struct{}{} })
+	blocked, unblock, delivered := make(chan struct{}), make(chan struct{}), make(chan struct{})
+	var unblockOnce sync.Once
+	release := func() { unblockOnce.Do(func() { close(unblock) }) }
+	defer release()
+	mc := newP2PMediaClient(ctx, muxCli, clientCipher, uHost.LocalAddr().(*net.UDPAddr), func(_ []byte) {
+		close(blocked)
+		<-unblock
+		close(delivered)
+	}, nil)
+	defer mc.Close()
+	frame := make([]byte, 13+100)
+	frame[0] = streamVideoFlagIDR
+	binary.BigEndian.PutUint32(frame[9:13], 1)
+	mh.EnqueueVideoFrame(frame)
+	select {
+	case <-blocked:
+	case <-time.After(2 * time.Second):
+		t.Fatal("video callback did not start")
+	}
+	// The normal feedback loop is now blocked in a real video callback. The
+	// independent authenticated heartbeat must keep the old host's watchdog alive.
+	select {
+	case <-timedOut:
+		t.Fatal("live client was declared offline while video delivery was blocked")
+	case <-time.After(2500 * time.Millisecond):
+	}
+	release()
+	select {
+	case <-delivered:
+	case <-time.After(time.Second):
+		t.Fatal("video delivery did not resume")
+	}
+	mc.Close()
+	select {
+	case <-timedOut:
+	case <-time.After(2500 * time.Millisecond):
+		t.Fatal("heartbeat did not stop after client close")
+	}
+}
+
 func makeTestCipherPair(t *testing.T, muxHost, muxCli *mediaMuxPacketConn, uHostAddr *net.UDPAddr) (*mediaCipher, *mediaCipher, func()) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)

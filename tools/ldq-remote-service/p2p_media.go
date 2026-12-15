@@ -20,6 +20,7 @@ const (
 	mediaPktInputDiscrete byte = 0x05
 	mediaPktInputAck      byte = 0x06
 	mediaPktProbe         byte = 0x07
+	mediaPktKeepAlive     byte = 0x08
 
 	mediaVideoShardHdrBytes = 25
 	mediaMaxShardPayload    = 1100
@@ -88,23 +89,23 @@ type p2pMediaHost struct {
 	onBitrateCap    func(bps uint32, paceMs uint16)
 	onMetrics       func(m p2pMediaMetrics)
 
-	cfgMu          sync.Mutex
-	videoWidth     int
-	videoHeight    int
-	videoFps       int
-	videoHevc      bool
-	userMaxBps     uint32
-	adaptiveBps    uint32
-	lastSentBps    uint32
-	lastSentPace   uint16
-	softCeilingBps uint32
-	softCeilingAt  time.Time
-	rawLossPct     float64
-	effLossPct     float64
-	rttMs          float64
-	minRttMs       float64
-	jitterMs       float64
-	owdDeltaMs     float64
+	cfgMu             sync.Mutex
+	videoWidth        int
+	videoHeight       int
+	videoFps          int
+	videoHevc         bool
+	userMaxBps        uint32
+	adaptiveBps       uint32
+	lastSentBps       uint32
+	lastSentPace      uint16
+	softCeilingBps    uint32
+	softCeilingAt     time.Time
+	rawLossPct        float64
+	effLossPct        float64
+	rttMs             float64
+	minRttMs          float64
+	jitterMs          float64
+	owdDeltaMs        float64
 	lastCutAt         time.Time
 	lastGrowAt        time.Time
 	lastRealGrowAt    time.Time
@@ -1877,14 +1878,14 @@ func encodeMediaVideoShard(
 // ---------- Client Side ----------
 
 type rxFECGroup struct {
-	k          int
-	origLen    uint16
-	shardSize  int
-	shards     [rsMaxDataShards + rsMaxParityShards][]byte
-	present    int
-	maxIdxSeen int
-	dataBytes  []byte
-	done       bool
+	k           int
+	origLen     uint16
+	shardSize   int
+	shards      [rsMaxDataShards + rsMaxParityShards][]byte
+	present     int
+	maxIdxSeen  int
+	dataBytes   []byte
+	done        bool
 	firstAt     time.Time
 	lastShardAt time.Time
 	lastNackAt  time.Time
@@ -2028,7 +2029,32 @@ func newP2PMediaClientWithMode(
 		nextDeliverSeq:   1,
 	}
 	go c.runLoop()
+	go c.keepAliveLoop()
 	return c
+}
+
+// Video delivery can block on Android's local decoder socket. Keep liveness
+// independent of frame assembly and callbacks: an alive client must not look
+// offline merely because its render consumer is temporarily backpressured.
+// Older hosts already refresh lastRx on any authenticated media packet before
+// dispatch, so this packet requires no host upgrade and carries no fake metrics.
+func (c *p2pMediaClient) keepAliveLoop() {
+	tick := time.NewTicker(500 * time.Millisecond)
+	defer tick.Stop()
+	for {
+		select {
+		case <-c.ctx.Done():
+			return
+		case <-tick.C:
+			if c.ctx.Err() != nil {
+				return
+			}
+			_, wire := c.cipher.Seal([]byte{mediaPktKeepAlive})
+			if c.mux.SendRawAddr(wire, c.peerAddr) == nil {
+				c.bytesSent.Add(uint64(len(wire)))
+			}
+		}
+	}
 }
 
 func (c *p2pMediaClient) SetOnRequestIDR(fn func()) {
