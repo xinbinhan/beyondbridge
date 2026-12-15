@@ -49,6 +49,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -61,6 +62,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.ldq.rdp.BuildConfig
+import com.ldq.rdp.diagnostics.DiagnosticExporter
 import com.ldq.rdp.model.ConnectionProfile
 import com.ldq.rdp.model.RelayPoolEntry
 import com.ldq.rdp.update.AndroidUpdateInfo
@@ -90,6 +92,10 @@ import com.ldq.rdp.ui.theme.TextMuted
 import com.ldq.rdp.ui.theme.TextPrimary
 import com.ldq.rdp.ui.theme.TextSecondary
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.CancellationException
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -239,6 +245,9 @@ fun SettingsScreen(
 ) {
   BackHandler(onBack = onBack)
   val context = LocalContext.current
+  val diagnosticScope = rememberCoroutineScope()
+  var exportingDiagnostics by remember { mutableStateOf(false) }
+  var diagnosticError by remember { mutableStateOf<String?>(null) }
   val currentThemeMode by AppThemePreferences.themeFlow(context).collectAsStateWithLifecycle()
   val textFieldColors = minimalTextFieldColors()
 
@@ -871,6 +880,38 @@ fun SettingsScreen(
                 Text("手动添加", style = MaterialTheme.typography.labelMedium, color = TextPrimary)
               }
             }
+          }
+        }
+
+        Surface(
+          modifier = Modifier.fillMaxWidth(),
+          shape = RoundedCornerShape(14.dp),
+          color = SurfaceBase,
+          border = BorderStroke(1.dp, HairlineBorder),
+        ) {
+          Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text("连接诊断", style = MaterialTheme.typography.titleSmall, color = TextPrimary)
+            Text("出现断线或画面异常后，及时导出近期应用日志并分享，方便排查原因。", style = MaterialTheme.typography.bodySmall, color = TextMuted)
+            OutlinedButton(
+              enabled = !exportingDiagnostics,
+              onClick = {
+                exportingDiagnostics = true
+                diagnosticError = null
+                diagnosticScope.launch {
+                  try {
+                    val archive = withContext(Dispatchers.IO) { DiagnosticExporter.createArchive(context.applicationContext) }
+                    DiagnosticExporter.share(context, archive)
+                  } catch (cancelled: CancellationException) {
+                    throw cancelled
+                  } catch (error: Exception) {
+                    diagnosticError = error.message ?: "导出失败，请稍后重试"
+                  } finally {
+                    exportingDiagnostics = false
+                  }
+                }
+              },
+            ) { Text(if (exportingDiagnostics) "正在收集…" else "导出诊断日志") }
+            diagnosticError?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = StatusDanger) }
           }
         }
 

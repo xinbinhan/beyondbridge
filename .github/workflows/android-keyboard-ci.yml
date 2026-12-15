@@ -52,7 +52,7 @@ jobs:
             adb install -r /tmp/keyboard-preview-test.apk
             adb shell am instrument -w -e class com.ldq.rdp.ui.session.ComputerKeyboardPanelTest com.ldq.rdp.test/androidx.test.runner.AndroidJUnitRunner | tee /tmp/keyboard-test.txt
             adb pull /sdcard/Android/data/com.ldq.rdp/files/keyboard-previews ./keyboard-previews || true
-            grep -q 'OK (4 tests)' /tmp/keyboard-test.txt
+            grep -q 'OK (5 tests)' /tmp/keyboard-test.txt
       - uses: actions/upload-artifact@v4
         if: always()
         with:

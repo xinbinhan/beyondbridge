@@ -32,6 +32,24 @@ class ComputerKeyboardPanelTest {
   @Test fun phoneLandscape() = render(760, 360, false, "phone-landscape")
   @Test fun foldableMac() = render(820, 730, true, "foldable-mac")
 
+  @Test fun exportsRecentOwnProcessLogsWithShareableUri() {
+    val context = InstrumentationRegistry.getInstrumentation().targetContext
+    val marker = "bb-diagnostic-export-${System.nanoTime()}"
+    android.util.Log.i("BBDiagnosticTest", marker)
+    val archive = com.ldq.rdp.diagnostics.DiagnosticExporter.createArchive(context)
+    try {
+      java.util.zip.ZipFile(archive).use { zip ->
+        val logs = zip.getInputStream(zip.getEntry("android.log")).bufferedReader().use { it.readText() }
+        assertTrue("own-process log marker missing", logs.contains(marker))
+        assertTrue(zip.getEntry("info.txt") != null)
+      }
+      val uri = androidx.core.content.FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", archive)
+      assertEquals("content", uri.scheme)
+      context.contentResolver.openInputStream(uri)!!.use { assertTrue(it.read() >= 0) }
+      assertTrue(archive.parentFile!!.listFiles()!!.none { it.extension == "tmp" })
+    } finally { archive.delete() }
+  }
+
   @Test fun switchKeyboardModes() {
     var full by mutableStateOf(false)
     val controller = AccessoryKeyController(sendKey = { _, _ -> }, sendText = {}, onHeldModifiersChanged = {})
