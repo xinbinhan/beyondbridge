@@ -4210,6 +4210,7 @@ private fun RemoteSessionScreen(
     }
     if (showFileTransferPage) {
       FileTransferScreen(
+        immersive = true,
         hostName = profile.name.ifBlank { profile.tunnelRoom.ifBlank { profile.host } },
         tunnelHandle = activeTunnelHandle,
         overlayRegistry = overlayRegistry,

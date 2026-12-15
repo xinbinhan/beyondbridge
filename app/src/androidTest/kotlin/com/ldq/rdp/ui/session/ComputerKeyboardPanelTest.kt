@@ -34,6 +34,46 @@ class ComputerKeyboardPanelTest {
   @Test fun controlButtonRequiresLongPressToMove() = verifyFloatingButton(FloatingSessionButton.CONTROL)
   @Test fun keyboardButtonRequiresLongPressToMove() = verifyFloatingButton(FloatingSessionButton.KEYBOARD)
 
+  @Test fun immersiveFileTransferFillsPortraitAndLandscapeWhileHomeKeepsInsets() {
+    var portrait by mutableStateOf(false)
+    var immersive by mutableStateOf(true)
+    rule.setContent {
+      val width = if (portrait) 360 else 820
+      val height = if (portrait) 760 else 730
+      val config = Configuration(LocalConfiguration.current).apply { screenWidthDp = width; screenHeightDp = height }
+      CompositionLocalProvider(LocalConfiguration provides config) {
+        LdqRemoteTheme(themeMode = AppThemeMode.LIGHT) {
+          Box(Modifier.requiredSize(width.dp, height.dp).testTag("preview")) {
+            FileTransferScreen(
+              hostName = "公司-Mac14", tunnelHandle = 0L, onClose = {}, immersive = immersive,
+              safeInsets = WindowInsets(top = 72, right = 48, bottom = 24),
+            )
+          }
+        }
+      }
+    }
+    fun verifyFullscreen() {
+      val root = rule.onNodeWithTag("preview").fetchSemanticsNode().boundsInRoot
+      val page = rule.onNodeWithTag("file-transfer-content").fetchSemanticsNode().boundsInRoot
+      assertEquals(root.left, page.left, 1f)
+      assertEquals(root.top, page.top, 1f)
+      assertEquals(root.right, page.right, 1f)
+      assertEquals(root.bottom, page.bottom, 1f)
+      rule.onNodeWithText("返回桌面").assertIsDisplayed()
+    }
+    verifyFullscreen()
+    save("file-transfer-landscape-fullscreen")
+    rule.runOnIdle { portrait = true }
+    verifyFullscreen()
+    save("file-transfer-portrait-fullscreen")
+    rule.runOnIdle { immersive = false }
+    val root = rule.onNodeWithTag("preview").fetchSemanticsNode().boundsInRoot
+    val page = rule.onNodeWithTag("file-transfer-content").fetchSemanticsNode().boundsInRoot
+    assertEquals(root.top + 72f, page.top, 1f)
+    assertEquals(root.right - 48f, page.right, 1f)
+    assertEquals(root.bottom - 24f, page.bottom, 1f)
+  }
+
   @Test fun landscapeKeyboardBackgroundReachesBothEdgesWithCutoutInsets() {
     var leftCutout by mutableStateOf(true)
     val controller = AccessoryKeyController(sendKey = { _, _ -> }, sendText = {}, onHeldModifiersChanged = {})

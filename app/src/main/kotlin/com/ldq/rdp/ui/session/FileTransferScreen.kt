@@ -32,7 +32,10 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
@@ -88,6 +91,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
@@ -190,6 +194,8 @@ internal fun FileTransferScreen(
   tunnelRouteBadge: String = "",
   tunnelConnectError: String? = null,
   onRetryTunnelConnect: (() -> Unit)? = null,
+  immersive: Boolean = false,
+  safeInsets: WindowInsets = WindowInsets.safeDrawing,
 ) {
   val context = LocalContext.current
   val lifecycleOwner = LocalLifecycleOwner.current
@@ -563,12 +569,15 @@ internal fun FileTransferScreen(
         indication = null,
         onClick = {},
       )
-      .safeDrawingPadding()
+      // The remote-session window already hides system bars. Reserving the
+      // whole window's cutout insets leaves empty top/side strips in this page.
+      // Still move above the IME when editing a path/search; home keeps normal bars.
+      .windowInsetsPadding(if (immersive) WindowInsets.ime else safeInsets)
       .onGloballyPositioned { coords ->
         screenRootOffset = coords.boundsInRoot().topLeft
       },
   ) {
-    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+    BoxWithConstraints(modifier = Modifier.fillMaxSize().testTag("file-transfer-content")) {
       val isDualPane = maxWidth >= 700.dp
       val isCompactHeight = maxHeight < 500.dp
       val isCompactWidth = maxWidth < 600.dp
