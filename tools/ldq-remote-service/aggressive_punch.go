@@ -1604,30 +1604,30 @@ func runHostPunchPoolMultiWithPurpose(
 }
 
 type aggressiveOrchestratorConfig struct {
-	BindIP                      string
-	Room                        string
-	ClientFP                    string
-	ExpectedHostFP              string
-	PunchPurpose                string // defaults to "ldq-punch"; pairing uses "ldq-pair-punch"
-	PunchSecret                 string
-	PunchID                     string
-	DirectV4Targets             []*net.UDPAddr
-	GetDirectV4Targets          func() []*net.UDPAddr
-	GetClientLocalAddrs         func() []string
-	NoUsableRelay               bool
-	AllowRelayDial              bool
-	ClientNAT                   NATDetectionResult
-	SrvProbe                    *net.UDPAddr
-	SrvProbeSecret              string
-	ObservedV4Fallback          string
-	STUNSpecs                   []string
-	HasServerV4                 bool
-	GetHostNAT                  func() NATDetectionResult
-	WaitHostNAT                 func(ctx context.Context, wait time.Duration) NATDetectionResult
-	SendPunchCoord              func(plan AggressivePunchPlan, sendViaRelayPing bool)
+	BindIP                       string
+	Room                         string
+	ClientFP                     string
+	ExpectedHostFP               string
+	PunchPurpose                 string // defaults to "ldq-punch"; pairing uses "ldq-pair-punch"
+	PunchSecret                  string
+	PunchID                      string
+	DirectV4Targets              []*net.UDPAddr
+	GetDirectV4Targets           func() []*net.UDPAddr
+	GetClientLocalAddrs          func() []string
+	NoUsableRelay                bool
+	AllowRelayDial               bool
+	ClientNAT                    NATDetectionResult
+	SrvProbe                     *net.UDPAddr
+	SrvProbeSecret               string
+	ObservedV4Fallback           string
+	STUNSpecs                    []string
+	HasServerV4                  bool
+	GetHostNAT                   func() NATDetectionResult
+	WaitHostNAT                  func(ctx context.Context, wait time.Duration) NATDetectionResult
+	SendPunchCoord               func(plan AggressivePunchPlan, sendViaRelayPing bool)
 	SendPunchCoordWithLocalAddrs func(plan AggressivePunchPlan, localAddrs []string, sendViaRelayPing bool)
-	ShouldAbort                 func() bool
-	LogPrefix                   string
+	ShouldAbort                  func() bool
+	LogPrefix                    string
 }
 
 func collectHostSeedsForReverse(hostNAT NATDetectionResult, directTargets []*net.UDPAddr) []*net.UDPAddr {
@@ -1820,6 +1820,8 @@ func orchestrateAggressivePunchV4(ctx context.Context, cfg aggressiveOrchestrato
 	hostIsHardSym := curHostNAT.Kind == NATHardSym
 	clientIsEasySym := clientNAT.Kind == NATEasySymInc || clientNAT.Kind == NATEasySymDec
 	clientIsHardSym := clientNAT.Kind == NATHardSym
+	log.Printf("%s [punch-nat] client=%s host=%s noUsableRelay=%v hostObserved=%v",
+		logPrefix, clientNAT.Kind, curHostNAT.Kind, cfg.NoUsableRelay, curHostNAT.ObservedAddrs)
 
 	resolveEffectiveClientAddr := func(pubIP string, basePort int) (string, int) {
 		effPub := pubIP
@@ -1847,6 +1849,8 @@ func orchestrateAggressivePunchV4(ctx context.Context, cfg aggressiveOrchestrato
 		if len(curTargets) == 0 {
 			return nil
 		}
+		log.Printf("%s [punch-step] action=%s direction=client_pool round=%d pool=%d span=%d clientNat=%s hostNat=%s",
+			logPrefix, act, rd, poolSz, span, clientNAT.Kind, curHostNAT.Kind)
 		pid := NewNonceHex()[:16]
 		var seedBytes [4]byte
 		_, _ = cryptorand.Read(seedBytes[:])
@@ -1886,8 +1890,10 @@ func orchestrateAggressivePunchV4(ctx context.Context, cfg aggressiveOrchestrato
 			},
 		)
 		if err != nil {
+			log.Printf("%s [punch-step] action=%s direction=client_pool round=%d failed=%v", logPrefix, act, rd, err)
 			return nil
 		}
+		log.Printf("%s [punch-step] action=%s direction=client_pool round=%d verified=true", logPrefix, act, rd)
 		return res
 	}
 
@@ -1925,6 +1931,8 @@ func orchestrateAggressivePunchV4(ctx context.Context, cfg aggressiveOrchestrato
 		if len(scanAddrs) == 0 || len(usedSeeds) == 0 {
 			return nil
 		}
+		log.Printf("%s [punch-step] action=%s direction=reverse_scan round=%d span=%d clientNat=%s hostNat=%s",
+			logPrefix, act, rd, span, clientNAT.Kind, curHostNAT.Kind)
 		var seedStrs []string
 		for _, us := range usedSeeds {
 			if us != nil {
@@ -1985,8 +1993,10 @@ func orchestrateAggressivePunchV4(ctx context.Context, cfg aggressiveOrchestrato
 			refreshFn,
 		)
 		if err != nil {
+			log.Printf("%s [punch-step] action=%s direction=reverse_scan round=%d failed=%v", logPrefix, act, rd, err)
 			return nil
 		}
+		log.Printf("%s [punch-step] action=%s direction=reverse_scan round=%d verified=true", logPrefix, act, rd)
 		return res
 	}
 
@@ -2038,6 +2048,18 @@ func orchestrateAggressivePunchV4(ctx context.Context, cfg aggressiveOrchestrato
 			runHostPoolRounds(3)
 		case hostIsHardSym && clientIsHardSym:
 			runHostPoolRounds(4)
+			// NAT classifications can be stale or depend on the signaling egress.
+			// Four missed reverse scans do not prove a client-side socket pool
+			// cannot connect. Try the complementary direction before giving up,
+			// keeping the existing packet/socket limits and caller deadline.
+			if poolWon == nil && !aborted() {
+				log.Printf("%s [punch-fallback] dual hard_sym reverse rounds exhausted; trying client socket pool", logPrefix)
+				for rd := 1; rd <= 2 && poolWon == nil && !aborted(); rd++ {
+					pauseBetweenRounds()
+					refreshHostNat()
+					poolWon = tryPoolStep("hard_sym", aggressiveP2POnlyHardSymPoolSize, hostPoolScanSpan, 0, rd, hostPoolRoundDur)
+				}
+			}
 		case clientIsHardSym || clientIsEasySym:
 			for rd := 1; rd <= 2 && poolWon == nil && !aborted(); rd++ {
 				if rd > 1 {

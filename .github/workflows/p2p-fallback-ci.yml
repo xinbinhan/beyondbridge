@@ -1,0 +1,25 @@
+name: P2P strategy fallback verification
+on:
+  push:
+    branches: ['main', 'codex/fix-private-node-punch-fallback']
+    paths: ['tools/ldq-remote-service/**', '.github/workflows/p2p-fallback-ci.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  regression:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: tools/ldq-remote-service/go.mod
+          cache-dependency-path: tools/ldq-remote-service/go.sum
+      - name: Verify authenticated hole punching and existing NAT paths
+        working-directory: tools/ldq-remote-service
+        run: >-
+          go test . -count=1 -timeout 5m
+          -run 'TestAggressiveDualHardSymFallback|TestAggressivePunchConeHostJumpStepCGNATFirstRoundHit|TestAggressivePunchThroughSimulatedSymmetricNATOnP2POnlyServer|TestHostSymmetricNATWithConeClientOnP2POnlyServer|TestPunchCoordPacketBackwardCompatAndPeerSig|TestAggressivePunchSlotPreemptsSamePeerAndProtectsOthers|TestDeferredNATDetectionSkippedWhenSimpleP2PSucceeds'
+      - name: Check fallback cancellation and socket ownership with race detector
+        working-directory: tools/ldq-remote-service
+        run: go test -race . -run '^TestAggressiveDualHardSymFallback$' -count=1 -timeout 2m
