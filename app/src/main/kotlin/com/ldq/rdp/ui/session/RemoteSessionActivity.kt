@@ -4112,7 +4112,6 @@ private fun RemoteSessionScreen(
         modifier = Modifier
           .align(Alignment.BottomCenter)
           .onSizeChanged { computerKeyboardHeightPx = it.height }
-          .safeDrawingPadding()
           .registerBlockingOverlay(overlayRegistry, "computer_keyboard"),
       )
     }

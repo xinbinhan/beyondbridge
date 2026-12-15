@@ -30,6 +30,7 @@ internal fun ComputerKeyboardPanel(
   onManualPanUp: () -> Unit = {},
   onManualPanDown: () -> Unit = {},
   modifier: Modifier = Modifier,
+  contentInsets: WindowInsets = WindowInsets.safeDrawing,
 ) {
   val modifiers = remember(controller) { ComputerKeyboardModifiers(controller) }
   var modifierRevision by remember { mutableIntStateOf(0) }
@@ -72,7 +73,13 @@ internal fun ComputerKeyboardPanel(
     border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
     color = MaterialTheme.colorScheme.surface,
   ) {
-    Column(Modifier.padding(horizontal = 5.dp, vertical = 4.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+    // The panel background reaches both screen edges. Only keys avoid camera
+    // cutouts/navigation areas; padding the whole panel leaves a visible gap.
+    Column(
+      Modifier.windowInsetsPadding(contentInsets.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom))
+        .padding(horizontal = 5.dp, vertical = 4.dp),
+      verticalArrangement = Arrangement.spacedBy(3.dp),
+    ) {
       Row(
         Modifier.fillMaxWidth().height(32.dp),
         horizontalArrangement = Arrangement.spacedBy(4.dp),

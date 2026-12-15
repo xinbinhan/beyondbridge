@@ -34,6 +34,41 @@ class ComputerKeyboardPanelTest {
   @Test fun controlButtonRequiresLongPressToMove() = verifyFloatingButton(FloatingSessionButton.CONTROL)
   @Test fun keyboardButtonRequiresLongPressToMove() = verifyFloatingButton(FloatingSessionButton.KEYBOARD)
 
+  @Test fun landscapeKeyboardBackgroundReachesBothEdgesWithCutoutInsets() {
+    var leftCutout by mutableStateOf(true)
+    val controller = AccessoryKeyController(sendKey = { _, _ -> }, sendText = {}, onHeldModifiersChanged = {})
+    rule.setContent {
+      val config = Configuration(LocalConfiguration.current).apply { screenWidthDp = 760; screenHeightDp = 360 }
+      CompositionLocalProvider(LocalConfiguration provides config) {
+        LdqRemoteTheme(themeMode = AppThemeMode.DARK) {
+          Box(Modifier.requiredSize(760.dp, 360.dp).background(Color.Black).testTag("preview")) {
+            ComputerKeyboardPanel(
+              controller = controller, heldModifiers = SoftKeyboardHeldModifiers(), isMacOsHost = true,
+              onUseSystemKeyboard = {}, onDismiss = {},
+              contentInsets = WindowInsets(left = if (leftCutout) 72 else 24, right = if (leftCutout) 24 else 72, bottom = 24),
+              modifier = Modifier.align(Alignment.BottomCenter).testTag("edge-keyboard"),
+            )
+          }
+        }
+      }
+    }
+    fun verifyEdges(leftInset: Int) {
+      val screen = rule.onNodeWithTag("preview").fetchSemanticsNode().boundsInRoot
+      val panel = rule.onNodeWithTag("edge-keyboard").fetchSemanticsNode().boundsInRoot
+      assertEquals(screen.left, panel.left, 1f)
+      assertEquals(screen.right, panel.right, 1f)
+      assertEquals(screen.bottom, panel.bottom, 1f)
+      val esc = rule.onNodeWithText("Esc").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+      assertTrue("keys must still avoid cutout", esc.left >= screen.left + leftInset)
+      rule.onNodeWithText("Space").assertIsDisplayed()
+    }
+    verifyEdges(72)
+    save("landscape-cutout-left")
+    rule.runOnIdle { leftCutout = false }
+    verifyEdges(24)
+    save("landscape-cutout-right")
+  }
+
   private fun verifyFloatingButton(button: FloatingSessionButton) {
     var x by mutableFloatStateOf(10f)
     var y by mutableFloatStateOf(10f)
