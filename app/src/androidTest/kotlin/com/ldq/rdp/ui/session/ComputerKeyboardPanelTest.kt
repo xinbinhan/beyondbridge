@@ -52,7 +52,7 @@ class ComputerKeyboardPanelTest {
         }
       }
     }
-    fun verifyEdges(leftInset: Int) {
+    fun verifyEdges() {
       val screen = rule.onNodeWithTag("preview").fetchSemanticsNode().boundsInRoot
       val panel = rule.onNodeWithTag("edge-keyboard").fetchSemanticsNode().boundsInRoot
       assertEquals(screen.left, panel.left, 1f)
@@ -63,13 +63,16 @@ class ComputerKeyboardPanelTest {
       assertTrue("left background must reach screen edge", bitmap.getPixel(1, middleY) != android.graphics.Color.BLACK)
       assertTrue("right background must reach screen edge", bitmap.getPixel(bitmap.width - 2, middleY) != android.graphics.Color.BLACK)
       val esc = rule.onNodeWithText("Esc").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
-      assertTrue("keys must still avoid cutout", esc.left >= screen.left + leftInset)
+      val first = rule.onNodeWithText("Esc").fetchSemanticsNode().parent!!.boundsInRoot
+      val last = rule.onNodeWithText("Del").fetchSemanticsNode().parent!!.boundsInRoot
+      assertTrue("left key must not inherit the window cutout strip", first.left - screen.left < 15f)
+      assertEquals(first.left - screen.left, screen.right - last.right, 2f)
       rule.onNodeWithText("Space").assertIsDisplayed()
     }
-    verifyEdges(72)
+    verifyEdges()
     save("landscape-cutout-left")
     rule.runOnIdle { leftCutout = false }
-    verifyEdges(24)
+    verifyEdges()
     save("landscape-cutout-right")
   }
 

@@ -73,10 +73,11 @@ internal fun ComputerKeyboardPanel(
     border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
     color = MaterialTheme.colorScheme.surface,
   ) {
-    // The panel background reaches both screen edges. Only keys avoid camera
-    // cutouts/navigation areas; padding the whole panel leaves a visible gap.
+    // The bottom-docked keyboard uses equal side margins. A horizontal cutout
+    // inset applies to the whole window and can create a large empty side strip
+    // even when the camera is above the keyboard. Keep only bottom navigation safety.
     Column(
-      Modifier.windowInsetsPadding(contentInsets.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom))
+      Modifier.windowInsetsPadding(contentInsets.only(WindowInsetsSides.Bottom))
         .padding(horizontal = 5.dp, vertical = 4.dp),
       verticalArrangement = Arrangement.spacedBy(3.dp),
     ) {
