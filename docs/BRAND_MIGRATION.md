@@ -8,6 +8,14 @@
 
 macOS 的旧更新器在安装后调用旧服务路径时，由兼容入口转交给新服务，避免重新创建旧服务。备份位于 `/Library/Application Support/beyondbridge/migration-backup`。
 
+### Mac 迁移测试包的修复
+
+`0.2.23-identity-test.3` 的 Mac 安装包存在迁移缺陷，停止使用该 Mac 测试包；Android 同版本不受影响。Bundle ID 不同导致 Installer 将新应用放入 `/Applications/BB远控.localized/BB远控.app`，原安装脚本没有识别这个路径，服务迁移被跳过。客户端旧凭据的加密上下文也需要兼容。
+
+修复包关闭安装路径处的 Bundle ID 严格匹配，保留旧应用直到替换成功，检查实际载荷及安装规则，并在成功后将旧的 relocated 应用移入迁移备份。旧密钥按原格式解密后重新保存；原数据目录仍保留用于回退。服务迁移失败会记录到 `/Library/Logs/beyondbridge/installer.log` 并报告安装失败。
+
+已经安装过 `.3` 的 Mac 直接用新的修复包覆盖安装，不要卸载、删除配置或重新配对。验证原设备身份、私人节点及安卓连接正常后，再测试重启连接。
+
 ## Android：先过渡版，再新包名
 
 Android 不支持通过普通 APK 更新直接改变 applicationId。旧版 `com.ldq.rdp` 与新版 `com.beyondbridge.remote` 是两个系统应用身份。
