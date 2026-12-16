@@ -33,6 +33,73 @@ class ComputerKeyboardPanelTest {
   @Test fun foldableMac() = render(820, 730, true, "foldable-mac")
   @Test fun controlButtonRequiresLongPressToMove() = verifyFloatingButton(FloatingSessionButton.CONTROL)
   @Test fun keyboardButtonRequiresLongPressToMove() = verifyFloatingButton(FloatingSessionButton.KEYBOARD)
+  @Test fun browserBackButtonRequiresLongPressToMove() = verifyFloatingButton(FloatingSessionButton.BACK)
+  @Test fun browserForwardButtonRequiresLongPressToMove() = verifyFloatingButton(FloatingSessionButton.FORWARD)
+
+  @Test fun navigationButtonsToggleMovePersistAndFitPhoneLandscape() {
+    val context = InstrumentationRegistry.getInstrumentation().targetContext
+    val prefs = context.getSharedPreferences("navigation-orbs-test", android.content.Context.MODE_PRIVATE)
+    prefs.edit().clear().commit()
+    var show by mutableStateOf(true)
+    var viewOnly by mutableStateOf(false)
+    var connected by mutableStateOf(true)
+    var mounted by mutableStateOf(true)
+    var landscape by mutableStateOf(false)
+    val clicks = mutableListOf<Boolean>()
+    rule.setContent {
+      LdqRemoteTheme(themeMode = AppThemeMode.DARK) {
+        Box(Modifier.requiredSize(if (landscape) 760.dp else 360.dp, if (landscape) 360.dp else 760.dp).background(Color.Black).testTag("preview")) {
+          if (mounted) DraggableSessionFloatingButtons(
+            isConnected = connected, keyboardActive = false, viewOnly = viewOnly,
+            showBrowserNavigation = show, overlayRegistry = remember { OverlayBoundsRegistry() },
+            onOpenPanel = { _, _ -> }, onToggleKeyboard = {}, onBrowserNavigate = { clicks.add(it) },
+            buttonPreferences = prefs,
+          )
+        }
+      }
+    }
+    val labels = listOf("远程设置", "键盘", "浏览器后退", "浏览器前进")
+    fun verifyBounds() {
+      val root = rule.onNodeWithTag("preview").fetchSemanticsNode().boundsInRoot
+      val boxes = labels.map { rule.onNodeWithContentDescription(it).fetchSemanticsNode().boundsInRoot }
+      boxes.forEach { assertTrue(it.left >= root.left && it.top >= root.top && it.right <= root.right && it.bottom <= root.bottom) }
+      for (i in boxes.indices) for (j in 0 until i) assertTrue(!boxes[i].overlaps(boxes[j]))
+    }
+    verifyBounds()
+    val boxes = labels.map { rule.onNodeWithContentDescription(it).fetchSemanticsNode().boundsInRoot }
+    boxes.forEach { assertEquals(boxes.first().left, it.left, 1f) }
+    for (i in 1 until boxes.size) assertTrue(boxes[i].top > boxes[i - 1].bottom)
+    save("browser-navigation-portrait")
+    rule.onNodeWithContentDescription("浏览器后退").performTouchInput { click() }
+    rule.onNodeWithContentDescription("浏览器前进").performTouchInput { click() }
+    rule.runOnIdle { assertEquals(listOf(false, true), clicks); connected = false }
+    rule.onNodeWithContentDescription("浏览器后退").performTouchInput { click() }
+    rule.runOnIdle { assertEquals(2, clicks.size); connected = true; show = false }
+    rule.onNodeWithContentDescription("浏览器后退").assertDoesNotExist()
+    rule.onNodeWithContentDescription("浏览器前进").assertDoesNotExist()
+    rule.onNodeWithContentDescription("键盘").assertIsDisplayed()
+    rule.runOnIdle { show = true; viewOnly = true }
+    rule.onNodeWithContentDescription("浏览器后退").assertDoesNotExist()
+    rule.runOnIdle { viewOnly = false }
+    rule.onNodeWithContentDescription("浏览器后退").performTouchInput {
+      down(center); advanceEventTime(700)
+      moveBy(androidx.compose.ui.geometry.Offset(-120f, -80f)); up()
+    }
+    rule.runOnIdle {
+      assertTrue(prefs.getFloat("floating_browser_back_btn_x_fraction", 1f) < 0.95f)
+      assertEquals(2, clicks.size)
+    }
+    rule.waitForIdle()
+    val moved = rule.onNodeWithContentDescription("浏览器后退").fetchSemanticsNode().boundsInRoot
+    rule.runOnIdle { mounted = false }
+    rule.waitForIdle()
+    rule.runOnIdle { mounted = true }
+    assertEquals(moved.left, rule.onNodeWithContentDescription("浏览器后退").fetchSemanticsNode().boundsInRoot.left, 1f)
+    rule.runOnIdle { landscape = true }
+    verifyBounds()
+    save("browser-navigation-landscape")
+    prefs.edit().clear().commit()
+  }
 
   @Test fun immersiveFileTransferFillsPortraitAndLandscapeWhileHomeKeepsInsets() {
     var portrait by mutableStateOf(false)

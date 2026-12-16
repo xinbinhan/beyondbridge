@@ -131,6 +131,8 @@ import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
@@ -1705,6 +1707,7 @@ private fun RemoteSessionScreen(
   var networkInlineNotice by remember { mutableStateOf<String?>(null) }
   val statsHudPrefs = remember { panelContext.getSharedPreferences("ldq_ui_prefs", Context.MODE_PRIVATE) }
   var showStatsHud by remember { mutableStateOf(statsHudPrefs.getBoolean("show_stats_hud", false)) }
+  var showBrowserNavigation by remember { mutableStateOf(statsHudPrefs.getBoolean("show_browser_navigation", true)) }
   var statsHudTextColor by remember { mutableStateOf(statsHudColor(statsHudPrefs)) }
   val setShowStatsHud: (Boolean) -> Unit = { enabled ->
     showStatsHud = enabled
@@ -2558,6 +2561,7 @@ private fun RemoteSessionScreen(
         isConnected = isConnected,
         keyboardActive = softKeyboardActive || imeVisible || computerKeyboardVisible,
         viewOnly = viewOnly,
+        showBrowserNavigation = showBrowserNavigation,
         accessoryBarHeightPx = reservedAccessoryBarHeightPx,
         accessoryRevealFraction = accessoryBarRevealFraction,
         overlayRegistry = overlayRegistry,
@@ -2569,6 +2573,11 @@ private fun RemoteSessionScreen(
         onToggleKeyboard = {
           if (computerKeyboardVisible) { showComputerKeyboard = false; onRestoreCanvasFocus() }
           else onToggleSoftKeyboard(!(softKeyboardActive || imeVisible))
+        },
+        onBrowserNavigate = { forward ->
+          if (isConnected && !viewOnly) {
+            sendBrowserNavigation(accessoryKeyController, profile.isMacOsHost, forward)
+          }
         },
       )
     }
@@ -3785,6 +3794,15 @@ private fun RemoteSessionScreen(
                           verticalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
                           MinimalSwitchRow(
+                            title = "浏览器前进／后退按钮",
+                            subtitle = "显示两个导航悬浮按钮；长按可移动，位置自动保存",
+                            checked = showBrowserNavigation,
+                            onCheckedChange = { enabled ->
+                              showBrowserNavigation = enabled
+                              statsHudPrefs.edit().putBoolean("show_browser_navigation", enabled).apply()
+                            },
+                          )
+                          MinimalSwitchRow(
                             title = "状态监控浮层",
                             subtitle = "显示时长、帧率、带宽与延迟；长按浮层可拖动",
                             checked = showStatsHud,
@@ -4789,6 +4807,8 @@ private fun MetricTile(
 internal enum class FloatingSessionButton {
   CONTROL,
   KEYBOARD,
+  BACK,
+  FORWARD,
 }
 
 internal data class FloatingButtonBoundsPx(
@@ -4993,7 +5013,7 @@ internal fun resolveFloatingSessionLayoutPx(
   }
   val minSeparationPx = buttonSizePx + minGapPx.coerceAtLeast(0f)
   return when (anchorButton) {
-    FloatingSessionButton.CONTROL -> {
+    FloatingSessionButton.CONTROL, FloatingSessionButton.BACK, FloatingSessionButton.FORWARD -> {
       val (resolvedControl, resolvedKeyboard) = resolveFloatingButtonCollisionPx(
         bounds = bounds,
         primaryPx = rawControl,
@@ -5761,185 +5781,123 @@ private data class Tuple4<A, B, C, D>(
 )
 
 @Composable
-private fun DraggableSessionFloatingButtons(
+internal fun DraggableSessionFloatingButtons(
   isConnected: Boolean,
   keyboardActive: Boolean,
   viewOnly: Boolean,
+  showBrowserNavigation: Boolean = true,
   accessoryBarHeightPx: Int = 0,
   accessoryRevealFraction: Float = 1f,
   overlayRegistry: OverlayBoundsRegistry,
   onOpenPanel: (anchorXFraction: Float, anchorYFraction: Float) -> Unit,
   onToggleKeyboard: () -> Unit,
+  onBrowserNavigate: (forward: Boolean) -> Unit = {},
+  buttonPreferences: android.content.SharedPreferences? = null,
 ) {
   val context = LocalContext.current
-  val uiPrefs = remember(context) {
-    context.getSharedPreferences("ldq_ui_prefs", Context.MODE_PRIVATE)
-  }
-  val buttonBg = Color(0x943C3C44)
-  val baseBorder = Color(0x42FFFFFF)
-  // Keep video-overlay orbs legible on dark translucent glass even when the app uses light mode.
-  val overlayIconTint = Color(0xFFF4F4F5)
-  val overlayWarningColor = Color(0xFFF59E0B)
-  val overlaySuccessColor = Color(0xFF34C759)
-
-  var controlXFraction by remember {
-    mutableFloatStateOf(uiPrefs.getFloat("floating_control_btn_x_fraction", 1.0f).coerceIn(0f, 1f))
-  }
-  var controlYFraction by remember {
-    mutableFloatStateOf(uiPrefs.getFloat("floating_control_btn_y_fraction", 0.38f).coerceIn(0f, 1f))
-  }
-  var keyboardXFraction by remember {
-    mutableFloatStateOf(uiPrefs.getFloat("floating_keyboard_btn_x_fraction", 1.0f).coerceIn(0f, 1f))
-  }
-  var keyboardYFraction by remember {
-    mutableFloatStateOf(uiPrefs.getFloat("floating_keyboard_btn_y_fraction", 0.58f).coerceIn(0f, 1f))
+  val uiPrefs = remember(context, buttonPreferences) { buttonPreferences ?: context.getSharedPreferences("ldq_ui_prefs", Context.MODE_PRIVATE) }
+  val fractions = remember(uiPrefs) {
+    mutableStateMapOf<FloatingSessionButton, Pair<Float, Float>>().apply {
+      FloatingSessionButton.entries.forEach { id ->
+        val prefix = floatingButtonPreferencePrefix(id)
+        val x = uiPrefs.getFloat("${prefix}_x_fraction", -1f)
+        val y = uiPrefs.getFloat("${prefix}_y_fraction", -1f)
+        if (x in 0f..1f && y in 0f..1f) put(id, x to y)
+      }
+    }
   }
   var activeDragButton by remember { mutableStateOf<FloatingSessionButton?>(null) }
-  var anchorButton by remember { mutableStateOf(FloatingSessionButton.CONTROL) }
-
   val insetDensity = LocalDensity.current
-  val topAndHorizontalInsets = WindowInsets.displayCutout.only(
-    WindowInsetsSides.Horizontal + WindowInsetsSides.Top,
-  )
-  val baseBottomInsetPx = WindowInsets.displayCutout.getBottom(insetDensity)
-  val imeBottomPx = WindowInsets.ime.getBottom(insetDensity)
+  val topAndHorizontalInsets = WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Top)
   val effectiveBottomInsetPx = resolveFloatingBottomInsetPx(
-    baseBottomInsetPx = baseBottomInsetPx,
-    imeBottomPx = imeBottomPx,
+    baseBottomInsetPx = WindowInsets.displayCutout.getBottom(insetDensity),
+    imeBottomPx = WindowInsets.ime.getBottom(insetDensity),
     accessoryBarHeightPx = accessoryBarHeightPx,
     accessoryRevealFraction = accessoryRevealFraction,
   )
-
   BoxWithConstraints(
-    modifier = Modifier
-      .fillMaxSize()
-      .windowInsetsPadding(topAndHorizontalInsets)
+    Modifier.fillMaxSize().windowInsetsPadding(topAndHorizontalInsets)
       .padding(bottom = with(insetDensity) { effectiveBottomInsetPx.toDp() }),
   ) {
-    val density = LocalDensity.current
-    val containerWidthPx = with(density) { maxWidth.toPx() }
-    val containerHeightPx = with(density) { maxHeight.toPx() }
-    val buttonSizeDp = 42.dp
-    val buttonSizePx = with(density) { buttonSizeDp.toPx() }
-    val edgeMarginPx = with(density) { 8.dp.toPx() }
-    val minGapPx = with(density) { 8.dp.toPx() }
-
-    val layout = resolveFloatingSessionLayoutPx(
-      containerWidthPx = containerWidthPx,
-      containerHeightPx = containerHeightPx,
-      buttonSizePx = buttonSizePx,
-      edgeMarginPx = edgeMarginPx,
-      minGapPx = minGapPx,
-      controlXFraction = controlXFraction,
-      controlYFraction = controlYFraction,
-      keyboardXFraction = keyboardXFraction,
-      keyboardYFraction = keyboardYFraction,
-      keyboardVisible = !viewOnly,
-      anchorButton = activeDragButton ?: anchorButton,
-    )
-
-    fun handleDragStart(button: FloatingSessionButton) {
-      activeDragButton = button
-      anchorButton = button
-    }
-
-    fun handleDragTo(button: FloatingSessionButton, targetXFraction: Float, targetYFraction: Float) {
-      val resolved = resolveFloatingSessionLayoutPx(
-        containerWidthPx = containerWidthPx,
-        containerHeightPx = containerHeightPx,
-        buttonSizePx = buttonSizePx,
-        edgeMarginPx = edgeMarginPx,
-        minGapPx = minGapPx,
-        controlXFraction = if (button == FloatingSessionButton.CONTROL) targetXFraction else controlXFraction,
-        controlYFraction = if (button == FloatingSessionButton.CONTROL) targetYFraction else controlYFraction,
-        keyboardXFraction = if (button == FloatingSessionButton.KEYBOARD) targetXFraction else keyboardXFraction,
-        keyboardYFraction = if (button == FloatingSessionButton.KEYBOARD) targetYFraction else keyboardYFraction,
-        keyboardVisible = !viewOnly,
-        anchorButton = button,
-      )
-      val (cXf, cYf) = resolved.bounds.pxToFraction(
-        resolved.controlPx.first,
-        resolved.controlPx.second,
-        controlXFraction,
-        controlYFraction,
-      )
-      val (kXf, kYf) = resolved.bounds.pxToFraction(
-        resolved.keyboardPx.first,
-        resolved.keyboardPx.second,
-        keyboardXFraction,
-        keyboardYFraction,
-      )
-      controlXFraction = cXf
-      controlYFraction = cYf
+    val width = with(insetDensity) { maxWidth.toPx() }
+    val height = with(insetDensity) { maxHeight.toPx() }
+    val size = with(insetDensity) { 42.dp.toPx() }
+    val gap = with(insetDensity) { 8.dp.toPx() }
+    val bounds = computeFloatingButtonBoundsPx(width, height, size, gap)
+    val visible = buildList {
+      add(FloatingSessionButton.CONTROL)
       if (!viewOnly) {
-        keyboardXFraction = kXf
-        keyboardYFraction = kYf
+        add(FloatingSessionButton.KEYBOARD)
+        if (showBrowserNavigation) { add(FloatingSessionButton.BACK); add(FloatingSessionButton.FORWARD) }
       }
     }
-
-    fun handleDragEnd(button: FloatingSessionButton) {
-      if (activeDragButton == button) {
-        activeDragButton = null
+    val firstY = ((height - (visible.size * size + (visible.size - 1) * gap)) / 2f).coerceAtLeast(bounds.minY)
+    val requested = visible.mapIndexed { index, id ->
+      id to (fractions[id]?.let { bounds.fractionToPx(it.first, it.second) }
+        ?: bounds.clampPoint(bounds.maxX, firstY + index * (size + gap)))
+    }.toMap()
+    val positions = resolveSessionButtonPositions(bounds, requested, size + gap, activeDragButton)
+    for (id in visible) {
+      val position = positions.getValue(id)
+      val available = id == FloatingSessionButton.CONTROL || id == FloatingSessionButton.KEYBOARD || isConnected
+      val active = id == FloatingSessionButton.KEYBOARD && keyboardActive
+      val tint = when {
+        !available || (id == FloatingSessionButton.CONTROL && !isConnected) -> Color(0xFFF59E0B)
+        active -> Color(0xFF34C759)
+        else -> Color(0xFFF4F4F5)
       }
-      val editor = uiPrefs.edit()
-        .putFloat("floating_control_btn_x_fraction", controlXFraction)
-        .putFloat("floating_control_btn_y_fraction", controlYFraction)
-      if (!viewOnly) {
-        editor
-          .putFloat("floating_keyboard_btn_x_fraction", keyboardXFraction)
-          .putFloat("floating_keyboard_btn_y_fraction", keyboardYFraction)
-      }
-      editor.apply()
-    }
-
-    val isAnyDragging = activeDragButton != null
-
-    DraggableFloatingIconButton(
-      buttonId = FloatingSessionButton.CONTROL,
-      bounds = layout.bounds,
-      targetLeftPx = layout.controlPx.first,
-      targetTopPx = layout.controlPx.second,
-      isAnyButtonDragging = isAnyDragging,
-      glyph = MinimalGlyph.CONTROL_PANEL,
-      overlayKey = "control_button",
-      overlayRegistry = overlayRegistry,
-      containerColor = buttonBg,
-      iconTint = if (isConnected) overlayIconTint else overlayWarningColor,
-      borderColor = if (isConnected) baseBorder else overlayWarningColor.copy(alpha = 0.72f),
-      onDragStart = { handleDragStart(FloatingSessionButton.CONTROL) },
-      onDragTo = { xf, yf -> handleDragTo(FloatingSessionButton.CONTROL, xf, yf) },
-      onDragEnd = { handleDragEnd(FloatingSessionButton.CONTROL) },
-      onClick = {
-        val (ax, ay) = layout.bounds.pxToFraction(
-          layout.controlPx.first,
-          layout.controlPx.second,
-          controlXFraction,
-          controlYFraction,
-        )
-        onOpenPanel(ax, ay)
-      },
-    )
-
-    if (!viewOnly) {
       DraggableFloatingIconButton(
-        buttonId = FloatingSessionButton.KEYBOARD,
-        bounds = layout.bounds,
-        targetLeftPx = layout.keyboardPx.first,
-        targetTopPx = layout.keyboardPx.second,
-        isAnyButtonDragging = isAnyDragging,
-        glyph = MinimalGlyph.KEYBOARD,
-        overlayKey = "keyboard_button",
-        overlayRegistry = overlayRegistry,
-        containerColor = buttonBg,
-        iconTint = if (keyboardActive) overlaySuccessColor else overlayIconTint,
-        borderColor = if (keyboardActive) overlaySuccessColor.copy(alpha = 0.85f) else baseBorder,
-        onDragStart = { handleDragStart(FloatingSessionButton.KEYBOARD) },
-        onDragTo = { xf, yf -> handleDragTo(FloatingSessionButton.KEYBOARD, xf, yf) },
-        onDragEnd = { handleDragEnd(FloatingSessionButton.KEYBOARD) },
-        onClick = onToggleKeyboard,
+        buttonId = id, bounds = bounds, targetLeftPx = position.first, targetTopPx = position.second,
+        isAnyButtonDragging = activeDragButton != null,
+        glyph = when (id) {
+          FloatingSessionButton.CONTROL -> MinimalGlyph.CONTROL_PANEL
+          FloatingSessionButton.KEYBOARD -> MinimalGlyph.KEYBOARD
+          FloatingSessionButton.BACK -> MinimalGlyph.CHEVRON_LEFT
+          FloatingSessionButton.FORWARD -> MinimalGlyph.CHEVRON_RIGHT
+        },
+        overlayKey = floatingButtonPreferencePrefix(id), overlayRegistry = overlayRegistry,
+        containerColor = Color(0x943C3C44), iconTint = tint,
+        borderColor = if (active) tint.copy(alpha = 0.85f) else Color(0x42FFFFFF),
+        modifier = Modifier.semantics {
+          contentDescription = when (id) {
+            FloatingSessionButton.CONTROL -> "远程设置"
+            FloatingSessionButton.KEYBOARD -> "键盘"
+            FloatingSessionButton.BACK -> "浏览器后退"
+            FloatingSessionButton.FORWARD -> "浏览器前进"
+          }
+        },
+        onDragStart = { activeDragButton = id },
+        onDragTo = { xf, yf ->
+          val next = resolveSessionButtonPositions(bounds, positions + (id to bounds.fractionToPx(xf, yf)), size + gap, id)
+          next.forEach { (key, p) -> fractions[key] = bounds.pxToFraction(p.first, p.second) }
+        },
+        onDragEnd = {
+          activeDragButton = null
+          uiPrefs.edit().also { editor ->
+            fractions.forEach { (key, p) ->
+              val prefix = floatingButtonPreferencePrefix(key)
+              editor.putFloat("${prefix}_x_fraction", p.first).putFloat("${prefix}_y_fraction", p.second)
+            }
+          }.apply()
+        },
+        onClick = {
+          when (id) {
+            FloatingSessionButton.CONTROL -> bounds.pxToFraction(position.first, position.second).let { onOpenPanel(it.first, it.second) }
+            FloatingSessionButton.KEYBOARD -> onToggleKeyboard()
+            FloatingSessionButton.BACK -> if (isConnected && !viewOnly) onBrowserNavigate(false)
+            FloatingSessionButton.FORWARD -> if (isConnected && !viewOnly) onBrowserNavigate(true)
+          }
+        },
       )
     }
   }
+}
+
+private fun floatingButtonPreferencePrefix(id: FloatingSessionButton): String = when (id) {
+  FloatingSessionButton.CONTROL -> "floating_control_btn"
+  FloatingSessionButton.KEYBOARD -> "floating_keyboard_btn"
+  FloatingSessionButton.BACK -> "floating_browser_back_btn"
+  FloatingSessionButton.FORWARD -> "floating_browser_forward_btn"
 }
 
 @Composable
