@@ -59,12 +59,23 @@ jobs:
           cache-dependency-path: |
             tools/beyondbridge-service/go.sum
             tools/beyondbridge/go.sum
-      - name: Verify Mac Swift, service and desktop tests
+      - name: Verify Mac Swift and service tests
         run: |
           set -euo pipefail
           (cd tools/beyondbridge-streamer-macos && swift test)
           (cd tools/beyondbridge-service && go test -count=1 ./...)
-          (cd tools/beyondbridge && CGO_ENABLED=1 go test -count=1 ./...)
+      - name: Verify desktop tests with native AppKit event loop
+        env:
+          HARNESS_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          git fetch origin "$HARNESS_SHA" --depth=1
+          for FILE in ci_appkit_loop.go ci_appkit_loop.m ci_appkit_loop_test.go; do
+            git show "$HARNESS_SHA:tools/ci/mac-appkit-test-harness/$FILE.txt" > "tools/beyondbridge/$FILE"
+          done
+          trap 'rm -f tools/beyondbridge/ci_appkit_loop.go tools/beyondbridge/ci_appkit_loop.m tools/beyondbridge/ci_appkit_loop_test.go' EXIT
+          (cd tools/beyondbridge && CGO_ENABLED=1 go test -count=1 -timeout=90s -v -run '^TestMacOSNativeFileIconExtractionAndCache$' .)
+          (cd tools/beyondbridge && CGO_ENABLED=1 go test -count=1 -timeout=5m ./...)
       - name: Build and sign Apple Silicon packages
         env:
           VERSION: ${{ inputs.version }}
