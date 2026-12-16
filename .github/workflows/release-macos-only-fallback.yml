@@ -74,20 +74,12 @@ jobs:
           ditto -x -k "dist/beyondbridge-v$VERSION-darwin-amd64-portable.zip" /tmp/verify-app
           codesign --verify --deep --strict '/tmp/verify-app/BB远控.app'
           codesign -d -r- '/tmp/verify-app/BB远控.app' 2>&1
-      - uses: actions/upload-artifact@v4
-        with:
-          name: darwin-amd64-packages
-          path: |
-            dist/beyondbridge-*-darwin-amd64.pkg
-            dist/beyondbridge-*-darwin-amd64.dmg
-            dist/beyondbridge-*-darwin-amd64-portable.zip
-          if-no-files-found: error
-      - uses: actions/download-artifact@v4
-        with:
-          github-token: ${{ github.token }}
-          run-id: ${{ inputs.primary_run }}
-          path: release-assets
-          merge-multiple: true
+      - name: Download verified Apple Silicon packages
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PRIMARY_RUN: ${{ inputs.primary_run }}
+        run: gh run download "$PRIMARY_RUN" -R "$REPO" --name darwin-arm64-packages --dir release-assets
       - name: Verify complete release and generate checksums
         env:
           VERSION: ${{ inputs.version }}
@@ -96,10 +88,6 @@ jobs:
           cp dist/beyondbridge-v"$VERSION"-darwin-amd64* release-assets/
           node tools/ci/verify-release-assets.mjs release-assets darwin
           (cd release-assets && sha256sum * > SHA256SUMS.txt)
-      - uses: actions/upload-artifact@v4
-        with:
-          name: complete-stable-release
-          path: release-assets/*
       - name: Publish stable release and update manifest
         env:
           GH_TOKEN: ${{ github.token }}
