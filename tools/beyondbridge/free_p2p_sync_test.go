@@ -13,7 +13,7 @@ import (
 
 func TestResolveFreeP2PNodesFetchURL(t *testing.T) {
 	mirror := "https://ghfast.top/"
-	ghURL := "https://github.com/@@COMPATIBILITY_LITERAL_0@@/ldq-remote/releases/download/latest-manifest/free-p2p-nodes.json"
+	ghURL := "https://github.com/xinbinhan/beyondbridge/releases/download/latest-manifest/free-p2p-nodes.json"
 	if got := resolveFreeP2PNodesFetchURL(ghURL, mirror); got != mirror+ghURL {
 		t.Fatalf("expected mirrored GitHub URL, got %s", got)
 	}

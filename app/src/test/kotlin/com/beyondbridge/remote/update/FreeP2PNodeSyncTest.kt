@@ -15,7 +15,7 @@ class FreeP2PNodeSyncTest {
   @Test
   fun resolveFetchUrlAppliesMirrorOnlyToGitHub() {
     val mirror = "https://ghfast.top/"
-    val gh = "https://github.com/@@COMPATIBILITY_LITERAL_0@@/ldq-remote/releases/download/latest-manifest/free-p2p-nodes.json"
+    val gh = "https://github.com/xinbinhan/beyondbridge/releases/download/latest-manifest/free-p2p-nodes.json"
     assertEquals(mirror + gh, resolveFreeP2PNodesFetchUrl(gh, mirror))
 
     val custom = "https://nodes.mydomain.com/free-p2p.json"

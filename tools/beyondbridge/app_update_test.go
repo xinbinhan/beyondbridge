@@ -245,7 +245,7 @@ func TestBuiltInGitHubMirrorAutoFallback(t *testing.T) {
 	appVersion = "v0.1.0"
 	defer func() { appVersion = origVer }()
 
-	rawTarget := "https://github.com/@@COMPATIBILITY_LITERAL_0@@/ldq-remote/releases/download/latest-manifest/update-manifest.json"
+	rawTarget := "https://github.com/xinbinhan/beyondbridge/releases/download/latest-manifest/update-manifest.json"
 	cands := buildGitHubFetchCandidates(rawTarget, "", "")
 	if len(cands) != len(builtInGitHubMirrors)+1 {
 		t.Fatalf("expected %d candidates, got %d (%+v)", len(builtInGitHubMirrors)+1, len(cands), cands)
@@ -275,7 +275,7 @@ func TestBuiltInGitHubMirrorAutoFallback(t *testing.T) {
 			Tag:     "windows-v0.3.0",
 			Portable: &UpdateAsset{
 				Name:   "beyondbridge-portable.zip",
-				URL:    "https://github.com/@@COMPATIBILITY_LITERAL_0@@/ldq-remote/releases/download/windows-v0.3.0/ldq-remote-portable.zip",
+				URL:    "https://github.com/xinbinhan/beyondbridge/releases/download/windows-v0.3.0/beyondbridge-portable.zip",
 				SHA256: validSHA,
 				Size:   int64(len(validZip)),
 			},

@@ -43,7 +43,7 @@ class AppUpdateManagerTest {
             "notes": "修复触控与独立更新说明",
             "apk": {
               "name": "beyondbridge-v0.2.1-android-arm64.apk",
-              "url": "https://github.com/@@COMPATIBILITY_LITERAL_0@@/ldq-remote/releases/download/android-v0.2.1/ldq-remote-v0.2.1-android-arm64.apk",
+              "url": "https://github.com/xinbinhan/beyondbridge/releases/download/android-v0.2.1/ldq-remote-v0.2.1-android-arm64.apk",
               "sha256": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
               "size": 12345678
             }
@@ -67,7 +67,7 @@ class AppUpdateManagerTest {
 
   @Test
   fun builtInGitHubMirrorCandidatesAndAutoFallback() {
-    val target = "https://github.com/@@COMPATIBILITY_LITERAL_0@@/ldq-remote/releases/download/latest-manifest/update-manifest.json"
+    val target = "https://github.com/xinbinhan/beyondbridge/releases/download/latest-manifest/update-manifest.json"
     val candidates = buildGitHubFetchCandidates(target)
     assertEquals(BUILT_IN_GITHUB_MIRRORS.size + 1, candidates.size)
     assertEquals(target, candidates.last().url)

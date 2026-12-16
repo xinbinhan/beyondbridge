@@ -333,7 +333,7 @@ assert_contains "$(cat "$TMP_DIR/systemctl.log")" "restart beyondbridge-relay"
 # Verify upgrade reuses persisted MIRROR automatically without passing --mirror
 sh "$CLI_PATH" upgrade >/dev/null
 assert_contains "$(cat "$TMP_DIR/curl_urls.log")" "https://ghfast.top/https://raw.githubusercontent.com/LDQONJ/ldq-remote/main/tools/deploy/install-relay.sh"
-assert_contains "$(cat "$TMP_DIR/curl_urls.log")" "https://ghfast.top/https://github.com/@@COMPATIBILITY_LITERAL_0@@/ldq-remote/releases/download/latest-manifest/update-manifest.json"
+assert_contains "$(cat "$TMP_DIR/curl_urls.log")" "https://ghfast.top/https://github.com/xinbinhan/beyondbridge/releases/download/latest-manifest/update-manifest.json"
 assert_contains "$(cat "$ENV_FILE")" "MIRROR='https://ghfast.top/'"
 
 sh "$CLI_PATH" --no-p2p-only --no-mirror --probe-listen "" >/dev/null
