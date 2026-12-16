@@ -107,7 +107,7 @@ fi
 
 # 6. fetch_release_binary stdout must stay strictly clean (no log_info pollution) & run_install succeeds end-to-end
 INSTALL_DIR="$TMP_DIR/usr-local-bin"
-BIN_PATH="$INSTALL_DIR/beyondbridge-relay"
+BIN_PATH="$INSTALL_DIR/beyondbridge-relay-service"
 ENTRY_PATH="$INSTALL_DIR/beyondbridge-relay-entry"
 CLI_PATH="$INSTALL_DIR/beyondbridge-relay"
 CLI_FALLBACK_LINK="$TMP_DIR/usr-bin/beyondbridge-relay"
@@ -332,7 +332,7 @@ assert_contains "$(cat "$TMP_DIR/systemctl.log")" "restart beyondbridge-relay"
 
 # Verify upgrade reuses persisted MIRROR automatically without passing --mirror
 sh "$CLI_PATH" upgrade >/dev/null
-assert_contains "$(cat "$TMP_DIR/curl_urls.log")" "https://ghfast.top/https://raw.githubusercontent.com/LDQONJ/ldq-remote/main/tools/deploy/install-relay.sh"
+assert_contains "$(cat "$TMP_DIR/curl_urls.log")" "https://ghfast.top/https://raw.githubusercontent.com/xinbinhan/beyondbridge/main/tools/deploy/install-relay.sh"
 assert_contains "$(cat "$TMP_DIR/curl_urls.log")" "https://ghfast.top/https://github.com/xinbinhan/beyondbridge/releases/download/latest-manifest/update-manifest.json"
 assert_contains "$(cat "$ENV_FILE")" "MIRROR='https://ghfast.top/'"
 

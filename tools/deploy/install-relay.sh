@@ -17,7 +17,7 @@ DEFAULT_SCRIPT_URL="https://raw.githubusercontent.com/${REPO_SLUG}/main/tools/de
 DEFAULT_SERVICE_NAME="beyondbridge-relay"
 
 INSTALL_DIR="${BEYONDBRIDGE_RELAY_INSTALL_DIR:-/usr/local/bin}"
-BIN_PATH="${INSTALL_DIR}/${DEFAULT_SERVICE_NAME}"
+BIN_PATH="${INSTALL_DIR}/${DEFAULT_SERVICE_NAME}-service"
 ENTRY_PATH="${INSTALL_DIR}/${DEFAULT_SERVICE_NAME}-entry"
 CLI_PATH="${INSTALL_DIR}/beyondbridge-relay"
 CLI_FALLBACK_LINK="${BEYONDBRIDGE_RELAY_CLI_FALLBACK_LINK:-/usr/bin/beyondbridge-relay}"

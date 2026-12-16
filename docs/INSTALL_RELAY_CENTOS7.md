@@ -2,6 +2,10 @@
 
 适用于 CentOS Linux 7.x、x86_64、systemd。实际已提供的机器信息为 7.6.1810；安装逻辑另经 CentOS 7.9 / Bash 4.2 隔离测试。服务端固定为 v0.2.12，与手机、Mac 版本号独立。
 
+## 内部命名迁移说明
+
+下文下载链接对应已发布的旧版离线包，命令仍使用其实际 `bb-relay` 名称。新源码安装器已统一为 `beyondbridge-relay`，会保留旧节点密钥并迁移旧服务；新包使用新名称，不能与下面的历史文件名混用。完整说明见 [内部标识迁移](BRAND_MIGRATION.md)。
+
 ## 下载和安装
 
 在 [v0.2.12 的 Assets](https://github.com/xinbinhan/beyondbridge/releases/tag/v0.2.12) 下载这两个文件，上传到服务器同一目录（例如 `/root/`）：

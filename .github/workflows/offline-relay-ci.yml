@@ -2,7 +2,7 @@ name: CentOS 7 offline installer verification
 on:
   push:
     branches: ['main']
-    paths: ['tools/deploy/offline-centos7/**', '.github/workflows/offline-relay-ci.yml']
+    paths: ['tools/deploy/**', '.github/workflows/offline-relay-ci.yml']
   workflow_dispatch:
 permissions:
   contents: read
@@ -19,6 +19,7 @@ jobs:
           bash -n tools/deploy/offline-centos7/install.sh
           bash -n tools/deploy/offline-centos7/uninstall.sh
           sudo bash tools/deploy/offline-centos7/test.sh
+          sh tools/deploy/install-relay_test.sh
       - name: Retrieve and verify the fixed payload for compatibility checks
         run: |
           cd tools/deploy/offline-centos7
