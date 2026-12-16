@@ -48,6 +48,14 @@ jobs:
         with:
           node-version: '20'
 
+      - name: Verify desktop HOME and appearance regressions
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash -n tools/ci/package-macos-release.sh
+          cd tools/beyondbridge
+          CGO_ENABLED=1 go test -count=1 -timeout=2m -v -run 'TestDesktopRepairsInheritedRootHome|TestDarwinSystemAppearance|TestUIThemePrefsRoundTripAndSystemFallback|TestViewerThemeIPCInitAndLiveBroadcast' .
+
       - name: Verify beyondbridge-service tests and macOS builds
         shell: bash
         run: |

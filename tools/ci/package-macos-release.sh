@@ -493,9 +493,9 @@ if [ -n "$CONSOLE_UID" ]; then
     rm -f "$DOCK_TMP"
   fi
   if [ "$WAS_RUNNING" = "1" ]; then
-    /bin/launchctl asuser "$CONSOLE_UID" /usr/bin/env -u TMPDIR /usr/bin/open "$TARGET_APP" --args -minimized >/dev/null 2>&1 || true
+    /bin/launchctl asuser "$CONSOLE_UID" /usr/bin/sudo -H -u "#$CONSOLE_UID" /usr/bin/env -u TMPDIR /usr/bin/open "$TARGET_APP" --args -minimized >/dev/null 2>&1 || true
   else
-    /bin/launchctl asuser "$CONSOLE_UID" /usr/bin/env -u TMPDIR /usr/bin/open "$TARGET_APP" >/dev/null 2>&1 || true
+    /bin/launchctl asuser "$CONSOLE_UID" /usr/bin/sudo -H -u "#$CONSOLE_UID" /usr/bin/env -u TMPDIR /usr/bin/open "$TARGET_APP" >/dev/null 2>&1 || true
   fi
 fi
 exit 0

@@ -48,6 +48,9 @@ func tryRunDarwinSessionAgentCLI(args []string) bool {
 }
 
 func main() {
+	if err := normalizeDesktopUserHome(); err != nil {
+		log.Fatalf("resolve desktop user home: %v", err)
+	}
 	sanitizeProcessTempDir()
 	if len(os.Args) > 1 {
 		filtered := make([]string, 0, len(os.Args))
