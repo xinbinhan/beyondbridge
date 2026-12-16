@@ -26,6 +26,7 @@ private final class ActiveSessionContext {
     let videoSeqCounter = MonotonicVideoSeqCounter()
     var videoStartupRecovery = VideoStartupRecovery()
     var cfg: StreamSessionConfig
+    var usedPrivacyScreen: Bool
     var stopSession = false
     private var didTeardown = false
     var configDirty = false
@@ -59,6 +60,7 @@ private final class ActiveSessionContext {
 
     init(cfg: StreamSessionConfig) {
         self.cfg = cfg
+        self.usedPrivacyScreen = cfg.privacyScreen
     }
 
     func shouldStop(globalShutdown: () -> Bool) -> Bool {
@@ -115,6 +117,7 @@ private final class ActiveSessionContext {
 }
 
 final class StreamServerRuntime {
+    private var recycleAfterPrivacySession = false
     private let listenAddr: String
     private let requiredAuthToken: String?
     private let sessionMode: StreamSessionMode
@@ -153,8 +156,8 @@ final class StreamServerRuntime {
                 continue
             }
             handleClient(clientFD: clientFD)
-            if ScreenCapturer.requiresProcessRecycle {
-                fputs("[privacy-cleanup] capture stop was uncertain; exiting cleaned-up helper to release WindowServer resources\n", stderr)
+            if recycleAfterPrivacySession || ScreenCapturer.requiresProcessRecycle {
+                fputs("[privacy-cleanup] exiting cleaned-up helper: usedPrivacy=\(recycleAfterPrivacySession) captureStopUncertain=\(ScreenCapturer.requiresProcessRecycle); releasing remaining WindowServer resources\n", stderr)
                 fflush(stderr)
                 return
             }
@@ -249,7 +252,13 @@ final class StreamServerRuntime {
         let caretProbe = CaretProbeSession()
         defer { caretProbe.stop() }
         let state = ActiveSessionContext(cfg: initialCfg)
-        defer { state.teardownAll() }
+        defer {
+            state.teardownAll()
+            state.lock.lock()
+            let usedPrivacy = state.usedPrivacyScreen
+            state.lock.unlock()
+            if usedPrivacy { recycleAfterPrivacySession = true }
+        }
         state.unlockTransition.begin(nowNs: DispatchTime.now().uptimeNanoseconds,
             passwordBytes: pendingUnlockPw?.count ?? 0, loginWindow: sessionMode == .loginWindow)
         if sessionMode == .loginWindow {
@@ -749,6 +758,7 @@ final class StreamServerRuntime {
                 case MsgType.hello.rawValue, MsgType.setVideoConfig.rawValue:
                     state.lock.lock()
                     let delta = state.cfg.applyVideoConfigPayload(body)
+                    state.usedPrivacyScreen = state.usedPrivacyScreen || state.cfg.privacyScreen
                     let requested = state.cfg
                     if delta.reinitVideo || delta.audioChanged {
                         state.videoStartupRecovery.resetBudget()
