@@ -34,7 +34,7 @@ class AppUpdateManagerTest {
         "windows": {
           "amd64": { "version": "0.9.0", "tag": "windows-v0.9.0" }
         },
-        "android": {
+        "beyondbridgeAndroid": {
           "arm64": {
             "version": "0.2.1",
             "versionCode": 201,
@@ -86,7 +86,7 @@ class AppUpdateManagerTest {
       {
         "schemaVersion": 1,
         "repository": "LDQONJ/ldq-remote",
-        "android": {
+        "beyondbridgeAndroid": {
           "arm64": { "version": "0.3.0", "versionCode": 300, "tag": "android-v0.3.0" }
         }
       }

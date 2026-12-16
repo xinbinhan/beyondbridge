@@ -11,10 +11,10 @@ BB远控 / Beyond Bridge — CentOS 7.x 离线一键安装包
 1. 推荐使用 SFTP/SCP 上传 .tar.gz 文件到 /root/。
 2. 如果你的 lrzsz 传二进制出错，上传同名 .tar.gz.b64 纯文本文件，然后执行：
    cd /root
-   base64 -d bb-relay-centos7-offline-v0.2.12.tar.gz.b64 > bb-relay-centos7-offline-v0.2.12.tar.gz
+   base64 -d beyondbridge-relay-centos7-offline-v0.2.12.tar.gz.b64 > beyondbridge-relay-centos7-offline-v0.2.12.tar.gz
 3. 执行：
-   tar -xzf bb-relay-centos7-offline-v0.2.12.tar.gz
-   cd bb-relay-centos7-offline-v0.2.12
+   tar -xzf beyondbridge-relay-centos7-offline-v0.2.12.tar.gz
+   cd beyondbridge-relay-centos7-offline-v0.2.12
    sha256sum -c SHA256SUMS.txt
    校验全部显示 OK 后，再执行安装。
 
@@ -22,20 +22,20 @@ BB远控 / Beyond Bridge — CentOS 7.x 离线一键安装包
    bash install.sh
 
 更简单的单文件方式（推荐，适合你的 lrzsz 上传环境）
-- bb-relay-centos7-offline-v0.2.12-install.sh 是包含完整程序的纯 ASCII 文本离线包。
+- beyondbridge-relay-centos7-offline-v0.2.12-install.sh 是包含完整程序的纯 ASCII 文本离线包。
 - 上传这个 .sh 文件，不需要另外上传程序或下载任何东西。
 - 可先上传同名 .sha256 文件并执行：
-  sha256sum -c bb-relay-centos7-offline-v0.2.12-install.sh.sha256
+  sha256sum -c beyondbridge-relay-centos7-offline-v0.2.12-install.sh.sha256
 - 校验后执行：
-  bash bb-relay-centos7-offline-v0.2.12-install.sh
+  bash beyondbridge-relay-centos7-offline-v0.2.12-install.sh
 - 仅验证包内所有文件、不修改服务：
-  bash bb-relay-centos7-offline-v0.2.12-install.sh --verify
+  bash beyondbridge-relay-centos7-offline-v0.2.12-install.sh --verify
 - 仅检查系统环境、不安装：
-  bash bb-relay-centos7-offline-v0.2.12-install.sh --check
+  bash beyondbridge-relay-centos7-offline-v0.2.12-install.sh --check
 - 卸载但保留密钥：
-  bash bb-relay-centos7-offline-v0.2.12-install.sh --uninstall
+  bash beyondbridge-relay-centos7-offline-v0.2.12-install.sh --uninstall
 - 卸载并删除密钥：
-  bash bb-relay-centos7-offline-v0.2.12-install.sh --uninstall --purge
+  bash beyondbridge-relay-centos7-offline-v0.2.12-install.sh --uninstall --purge
 - 单文件脚本会在 root 私有临时目录中解码并强制校验离线包，然后运行对应脚本，结束后清理临时目录。
 
 可选：只检查环境和程序校验，不安装
@@ -44,8 +44,8 @@ BB远控 / Beyond Bridge — CentOS 7.x 离线一键安装包
 安装行为
 - 程序 SHA-256 固定在安装脚本内，校验不通过就停止。
 - 实际执行前，再对 root 专用临时副本校验，避免源文件被替换。
-- 创建 bb-relay 专用无登录账户；创建失败或已有账户身份不安全就停止，绝不回退 root。
-- 使用 /usr/local/bin/bb-relay 与 bb-relay.service。
+- 创建 beyondbridge-relay 专用无登录账户；创建失败或已有账户身份不安全就停止，绝不回退 root。
+- 使用 /usr/local/bin/beyondbridge-relay 与 beyondbridge-relay.service。
 - 密钥使用系统随机源生成，不显示在安装输出中；保存为 root 拥有的 0600 配置。
 - 如果已按前面的手动步骤安装，重复运行会保留原来的 64 位十六进制密钥。
 - 配置格式异常会停止，不会直接覆盖已有密钥。
@@ -69,14 +69,14 @@ BB远控 / Beyond Bridge — CentOS 7.x 离线一键安装包
 内外端口保持一致，不要设置整机 DMZ，也不需要映射 SSH 到公网。
 
 检查与管理
-   systemctl is-active bb-relay
+   systemctl is-active beyondbridge-relay
    ss -lunp | grep -E ':34880|:34881'
-   journalctl -u bb-relay -n 30 --no-pager
-   systemctl restart bb-relay
-   systemctl stop bb-relay
+   journalctl -u beyondbridge-relay -n 30 --no-pager
+   systemctl restart beyondbridge-relay
+   systemctl stop beyondbridge-relay
 
 仅在自己的终端查看密钥（不要把输出或二维码公开）
-   sed -n 's/^BB_RELAY_TOKEN=//p' /etc/bb-relay/relay.env
+   sed -n 's/^BEYONDBRIDGE_RELAY_TOKEN=//p' /etc/beyondbridge-relay/relay.env
 
 客户端添加私人节点
    名称：自定义，例如“我的机房节点”

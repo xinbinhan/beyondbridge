@@ -11,6 +11,8 @@ object BrandStorageMigration {
   fun canonicalPreferenceName(value: String): String = value.replace("ldq", "beyondbridge").replace("Ldq", "BeyondBridge").replace("LDQ", "BEYONDBRIDGE")
 
   fun prepare(context: Context) {
+    val marker = context.getSharedPreferences("beyondbridge_migration", Context.MODE_PRIVATE)
+    if (marker.getBoolean("same_uid_prepared", false)) return
     val target = File(context.filesDir, "beyondbridge-tunnel")
     val old = File(context.filesDir, "ldq-tunnel")
     if (old.isDirectory && !Files.isSymbolicLink(old.toPath())) {
@@ -19,8 +21,6 @@ object BrandStorageMigration {
         if (!dest.exists()) { dest.parentFile!!.mkdirs(); source.copyTo(dest) }
       }
     }
-    val marker = context.getSharedPreferences("beyondbridge_migration", Context.MODE_PRIVATE)
-    if (marker.getBoolean("same_uid_prepared", false)) return
     val prefsDir = File(context.applicationInfo.dataDir, "shared_prefs")
     prefsDir.listFiles()?.filter { it.extension == "xml" && it.nameWithoutExtension.contains("ldq", ignoreCase = true) }?.forEach { source ->
       val oldName = source.nameWithoutExtension

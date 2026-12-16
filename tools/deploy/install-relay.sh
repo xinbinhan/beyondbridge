@@ -11,7 +11,7 @@
 
 set -eu
 
-REPO_SLUG="${BEYONDBRIDGE_RELAY_REPO:-LDQONJ/ldq-remote}"
+REPO_SLUG="${BEYONDBRIDGE_RELAY_REPO:-xinbinhan/beyondbridge}"
 DEFAULT_MANIFEST_URL="https://github.com/${REPO_SLUG}/releases/download/latest-manifest/update-manifest.json"
 DEFAULT_SCRIPT_URL="https://raw.githubusercontent.com/${REPO_SLUG}/main/tools/deploy/install-relay.sh"
 DEFAULT_SERVICE_NAME="beyondbridge-relay"

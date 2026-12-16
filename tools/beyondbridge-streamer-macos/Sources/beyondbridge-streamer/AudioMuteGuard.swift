@@ -25,6 +25,7 @@ final class HostAudioMuteGuard {
         defer { sharedLock.unlock() }
 
         let url = backupFileURL()
+        LegacyBackupMigration.recoverFile(to: url, legacyTemporaryName: "ldq-audio-mute-backup.json")
         guard let data = try? Data(contentsOf: url) else {
             return false
         }

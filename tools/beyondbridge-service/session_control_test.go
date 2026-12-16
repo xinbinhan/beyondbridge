@@ -3,6 +3,7 @@ package tunnel
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/binary"
 	"errors"
 	"io"
@@ -59,12 +60,13 @@ func TestControlStatusPrivacyPaddingAndAuth(t *testing.T) {
 	if _, _, ok := OpenHostControlStatus("other-room", hostFP, roomToken, blob1); ok {
 		t.Fatalf("expected wrong room AAD to fail decryption")
 	}
-	tampered := blob1[:len(blob1)-1]
-	if blob1[len(blob1)-1] == 'A' {
-		tampered += "B"
-	} else {
-		tampered += "A"
+	// Flip an authenticated byte, not unused trailing Base64 bits.
+	wire, err := base64.RawStdEncoding.DecodeString(blob1)
+	if err != nil {
+		t.Fatal(err)
 	}
+	wire[len(wire)-1] ^= 1
+	tampered := base64.RawStdEncoding.EncodeToString(wire)
 	if _, _, ok := OpenHostControlStatus(room, hostFP, roomToken, tampered); ok {
 		t.Fatalf("expected tampered ciphertext to fail AEAD auth")
 	}

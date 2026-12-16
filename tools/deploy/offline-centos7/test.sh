@@ -6,10 +6,10 @@ SCRIPT_DIR=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 BB_OFFLINE_SOURCE_ONLY=1 . "$SCRIPT_DIR/install.sh"
 TEST_ROOT=$(mktemp -d)
 trap 'rm -rf -- "$TEST_ROOT"' EXIT
-BIN="$TEST_ROOT/bin/bb-relay"
-CONFIG_DIR="$TEST_ROOT/etc/bb-relay"
+BIN="$TEST_ROOT/bin/beyondbridge-relay"
+CONFIG_DIR="$TEST_ROOT/etc/beyondbridge-relay"
 ENV_FILE="$CONFIG_DIR/relay.env"
-UNIT="$TEST_ROOT/systemd/bb-relay.service"
+UNIT="$TEST_ROOT/systemd/beyondbridge-relay.service"
 RUNTIME="$TEST_ROOT/run"
 SYSTEMD_MARKER="$RUNTIME/systemd/system"
 OS_FILE="$TEST_ROOT/os-release"
@@ -86,16 +86,16 @@ run_install() { preflight; install_node; }
 (run_install) > "$TEST_ROOT/install.log" 2>&1
 [[ -f "$BIN" && -f "$UNIT" && -f "$STATE_ACTIVE" && -f "$STATE_ENABLED" ]]
 [[ $(stat -c %a "$ENV_FILE") == 600 && $(stat -c %a "$CONFIG_DIR") == 700 ]]
-token=$(sed -n 's/^BB_RELAY_TOKEN=//p' "$ENV_FILE")
+token=$(sed -n 's/^BEYONDBRIDGE_RELAY_TOKEN=//p' "$ENV_FILE")
 [[ "$token" =~ ^[0-9a-f]{64}$ ]]
 ! grep -Fq -- "$token" "$TEST_ROOT/install.log"
-grep -q '^User=bb-relay$' "$UNIT"
+grep -q '^User=beyondbridge-relay$' "$UNIT"
 grep -q -- '-probe-listen 0.0.0.0:34881' "$UNIT"
 ! grep -q -- '-p2p-only' "$UNIT"
 echo 'PASS: default offline install, non-root unit, strong hidden key and private modes'
 
 (run_install) > "$TEST_ROOT/reinstall.log" 2>&1
-[[ $(sed -n 's/^BB_RELAY_TOKEN=//p' "$ENV_FILE") == "$token" ]]
+[[ $(sed -n 's/^BEYONDBRIDGE_RELAY_TOKEN=//p' "$ENV_FILE") == "$token" ]]
 echo 'PASS: repeat installation preserves existing key'
 
 printf tampered >> "$SOURCE_BIN"
@@ -105,7 +105,7 @@ cp "$TEST_ROOT/good-payload" "$SOURCE_BIN"
 echo 'PASS: corrupt payload rejected before changing live service'
 
 cp "$ENV_FILE" "$TEST_ROOT/original-env"
-printf 'BB_RELAY_TOKEN=$(touch /tmp/not-executed)\n' > "$ENV_FILE"
+printf 'BEYONDBRIDGE_RELAY_TOKEN=$(touch /tmp/not-executed)\n' > "$ENV_FILE"
 expect_failure run_install
 grep -q '密钥格式异常' "$TEST_ROOT/failure.log"
 cp "$TEST_ROOT/original-env" "$ENV_FILE"
@@ -149,8 +149,8 @@ echo 'PASS: only required UDP ports added to runtime and permanent rules, withou
   BB_OFFLINE_SOURCE_ONLY=1 . "$SCRIPT_DIR/install.sh"
   getent() {
     case "$1" in
-      group) echo 'bb-relay:x:995:' ;;
-      passwd) echo 'bb-relay:x:0:995::/:/bin/bash' ;;
+      group) echo 'beyondbridge-relay:x:995:' ;;
+      passwd) echo 'beyondbridge-relay:x:0:995::/:/bin/bash' ;;
     esac
   }
   expect_failure ensure_account
@@ -158,18 +158,18 @@ echo 'PASS: only required UDP ports added to runtime and permanent rules, withou
 echo 'PASS: unsafe existing service identity rejected'
 
 # Exercise the uninstall script against fixture paths, never the runner's real system.
-sed -e "s@/usr/local/bin/bb-relay@$BIN@g" \
-    -e "s@/etc/systemd/system/bb-relay.service@$UNIT@g" \
-    -e "s@/etc/bb-relay@$CONFIG_DIR@g" \
-    -e "s@/run/bb-relay-install.lock@$RUNTIME/bb-relay-install.lock@g" \
+sed -e "s@/usr/local/bin/beyondbridge-relay@$BIN@g" \
+    -e "s@/etc/systemd/system/beyondbridge-relay.service@$UNIT@g" \
+    -e "s@/etc/beyondbridge-relay@$CONFIG_DIR@g" \
+    -e "s@/run/beyondbridge-relay-install.lock@$RUNTIME/beyondbridge-relay-install.lock@g" \
     "$SCRIPT_DIR/uninstall.sh" > "$TEST_ROOT/uninstall-fixture.sh"
 export -f systemctl
 export TRACE STATE_ACTIVE STATE_ENABLED FAIL_START
 bash "$TEST_ROOT/uninstall-fixture.sh" > "$TEST_ROOT/uninstall.log"
 [[ ! -e "$BIN" && ! -e "$UNIT" && ! -e "$STATE_ACTIVE" && -f "$ENV_FILE" ]]
-[[ $(sed -n 's/^BB_RELAY_TOKEN=//p' "$ENV_FILE") == "$token" ]]
+[[ $(sed -n 's/^BEYONDBRIDGE_RELAY_TOKEN=//p' "$ENV_FILE") == "$token" ]]
 (run_install) > "$TEST_ROOT/after-uninstall.log" 2>&1
-[[ $(sed -n 's/^BB_RELAY_TOKEN=//p' "$ENV_FILE") == "$token" ]]
+[[ $(sed -n 's/^BEYONDBRIDGE_RELAY_TOKEN=//p' "$ENV_FILE") == "$token" ]]
 bash "$TEST_ROOT/uninstall-fixture.sh" --purge > "$TEST_ROOT/purge.log"
 [[ ! -e "$BIN" && ! -e "$UNIT" && ! -e "$ENV_FILE" ]]
 echo 'PASS: uninstall preserves key, reinstall reuses it, explicit purge removes it'

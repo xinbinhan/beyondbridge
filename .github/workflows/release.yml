@@ -687,6 +687,7 @@ jobs:
             --repo "$REPO" \
             --tag "$TAG" \
             --component "$COMPONENT" \
+            --android-application-id "${{ inputs.android_legacy_package && 'com.ldq.rdp' || 'com.beyondbridge.remote' }}" \
             --semver "$SEMVER" \
             --assets-dir release-assets \
             --sums release-assets/SHA256SUMS.txt \

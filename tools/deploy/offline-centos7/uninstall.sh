@@ -11,25 +11,25 @@ case "${1:-}" in
   *) printf '未知参数\n' >&2; exit 2 ;;
 esac
 [[ $(id -u) == 0 ]] || { printf '请使用 root 运行\n' >&2; exit 1; }
-for path in /usr/local/bin/bb-relay /etc/systemd/system/bb-relay.service /etc/bb-relay /etc/bb-relay/relay.env /run/bb-relay-install.lock; do
+for path in /usr/local/bin/beyondbridge-relay /etc/systemd/system/beyondbridge-relay.service /etc/beyondbridge-relay /etc/beyondbridge-relay/relay.env /run/beyondbridge-relay-install.lock; do
   [[ ! -L "$path" ]] || { printf '拒绝操作符号链接：%s\n' "$path" >&2; exit 1; }
   if [[ -e "$path" ]]; then
     [[ $(stat -c %u "$path") == 0 ]] || { printf '路径并非 root 拥有：%s\n' "$path" >&2; exit 1; }
   fi
 done
-exec 9>/run/bb-relay-install.lock
+exec 9>/run/beyondbridge-relay-install.lock
 flock -n 9 || { printf '另一个安装或卸载任务正在执行\n' >&2; exit 1; }
-if [[ -f /etc/systemd/system/bb-relay.service ]] || systemctl is-active --quiet bb-relay.service; then
-  systemctl stop bb-relay.service
+if [[ -f /etc/systemd/system/beyondbridge-relay.service ]] || systemctl is-active --quiet beyondbridge-relay.service; then
+  systemctl stop beyondbridge-relay.service
 fi
-systemctl disable bb-relay.service >/dev/null 2>&1 || true
-rm -f -- /etc/systemd/system/bb-relay.service /usr/local/bin/bb-relay
+systemctl disable beyondbridge-relay.service >/dev/null 2>&1 || true
+rm -f -- /etc/systemd/system/beyondbridge-relay.service /usr/local/bin/beyondbridge-relay
 systemctl daemon-reload
 if [[ "$PURGE" == 1 ]]; then
-  rm -f -- /etc/bb-relay/relay.env
-  rmdir /etc/bb-relay 2>/dev/null || true
+  rm -f -- /etc/beyondbridge-relay/relay.env
+  rmdir /etc/beyondbridge-relay 2>/dev/null || true
   printf '已卸载程序并删除节点密钥。\n'
 else
-  printf '已卸载程序，节点密钥保留在 /etc/bb-relay/relay.env。\n'
+  printf '已卸载程序，节点密钥保留在 /etc/beyondbridge-relay/relay.env。\n'
 fi
 printf '未删除服务账户或修改防火墙规则；若不再使用节点，请在机房出口关闭对应端口映射。\n'

@@ -28,8 +28,8 @@ jobs:
       - name: Package and validate the ASCII self-extracting bundle
         run: |
           python3 tools/deploy/offline-centos7/package.py --binary tools/deploy/offline-centos7/beyondbridge-relay --out /tmp/bb-offline-kit --revision "$GITHUB_SHA"
-          sudo bash /tmp/bb-offline-kit/bb-relay-centos7-offline-v0.2.12-install.sh --verify
+          sudo bash /tmp/bb-offline-kit/beyondbridge-relay-centos7-offline-v0.2.12-install.sh --verify
       - name: Check real CentOS 7 userspace, Bash 4.2 and executable compatibility
         run: |
           docker run --rm --network none -v "$PWD:/repo:ro" quay.io/centos/centos@sha256:e4ca2ed0202e76be184e75fb26d14bf974193579039d5573fb2348664deef76e /bin/bash -c 'set -e; cat /etc/centos-release; bash --version | head -n 1; /repo/tools/deploy/offline-centos7/beyondbridge-relay version; bash -n /repo/tools/deploy/offline-centos7/uninstall.sh; bash /repo/tools/deploy/offline-centos7/test.sh'
-          docker run --rm --network none -v /tmp/bb-offline-kit:/kit:ro quay.io/centos/centos@sha256:e4ca2ed0202e76be184e75fb26d14bf974193579039d5573fb2348664deef76e /bin/bash /kit/bb-relay-centos7-offline-v0.2.12-install.sh --verify
+          docker run --rm --network none -v /tmp/bb-offline-kit:/kit:ro quay.io/centos/centos@sha256:e4ca2ed0202e76be184e75fb26d14bf974193579039d5573fb2348664deef76e /bin/bash /kit/beyondbridge-relay-centos7-offline-v0.2.12-install.sh --verify

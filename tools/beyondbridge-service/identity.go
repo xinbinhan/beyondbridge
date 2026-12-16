@@ -72,7 +72,7 @@ func migrateLegacyStateDir(legacyDir, targetDir string) {
 		return
 	}
 	for _, entry := range entries {
-		if entry.IsDir() {
+		if entry.IsDir() || entry.Type()&os.ModeSymlink != 0 {
 			continue
 		}
 		name := entry.Name()
@@ -126,6 +126,17 @@ func restrictIdentityFile(filePath string) error {
 }
 
 func LoadOrCreateIdentity(filePath string, commonName string) (*DeviceIdentity, error) {
+	// Never silently replace a paired identity when a legacy copy failed.
+	if filePath != "" && filepath.Base(filepath.Dir(filePath)) == "beyondbridge" {
+		if _, err := os.Stat(filePath); os.IsNotExist(err) {
+			for _, name := range legacyBrandStateNames {
+				old := filepath.Join(filepath.Dir(filepath.Dir(filePath)), name, filepath.Base(filePath))
+				if _, oldErr := os.Lstat(old); oldErr == nil {
+					return nil, fmt.Errorf("旧身份证书尚未完成迁移，拒绝创建新身份: %s", old)
+				}
+			}
+		}
+	}
 	if filePath != "" {
 		data, err := os.ReadFile(filePath)
 		if err == nil {

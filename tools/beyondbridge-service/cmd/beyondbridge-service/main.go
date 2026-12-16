@@ -427,7 +427,9 @@ func runServiceSyncInstalled(args []string) {
 	}
 	if !info.Installed {
 		if cfg, ok := tunnel.ResolveLegacyBrandServiceConfig(); ok {
-			if _, err := tunnel.InstallService(cfg.ToInstallOptions(*startNow)); err != nil { log.Fatalf("迁移旧服务失败: %v", err) }
+			if _, err := tunnel.InstallService(cfg.ToInstallOptions(*startNow)); err != nil {
+				log.Fatalf("迁移旧服务失败: %v", err)
+			}
 		}
 		return
 	}

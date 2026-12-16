@@ -148,10 +148,16 @@ func InstallService(opts ServiceInstallOptions) (ServiceStatusInfo, error) {
 
 func cleanupLegacyTunnelService(m *mgr.Mgr) {
 	for _, name := range []string{legacyServiceName, "LdqRemoteService", "LdqTunnelService"} {
-		if name == "" || name == ServiceName { continue }
+		if name == "" || name == ServiceName {
+			continue
+		}
 		legacy, err := m.OpenService(name)
-		if err != nil { continue }
-		if stopServiceAndWait(legacy, 15*time.Second) == nil { _ = legacy.Delete() }
+		if err != nil {
+			continue
+		}
+		if stopServiceAndWait(legacy, 15*time.Second) == nil {
+			_ = legacy.Delete()
+		}
 		legacy.Close()
 	}
 	_ = exec.Command("netsh", "advfirewall", "firewall", "delete", "rule", "name="+legacyFirewallRuleName).Run()

@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { computeAndroidVersionCode, mergeUpdateManifest, parseSha256Sums } from "./build-manifest.mjs";
 
-const REPO = "LDQONJ/ldq-remote";
+const REPO = "xinbinhan/beyondbridge";
 
 test("computeAndroidVersionCode calculates major*10000 + minor*100 + patch", () => {
   assert.equal(computeAndroidVersionCode("v0.1.0"), 100);
@@ -124,3 +124,13 @@ test("single-component releases update only target platform and preserve others"
   assert.equal(afterDarwin.android.arm64.version, "0.2.1");
   assert.equal(afterDarwin.relay.version, "0.2.0");
 });
+
+ test("Android identity channels never replace each other", () => {
+   const old = { android: { arm64: { version: "0.2.22", applicationId: "com.ldq.rdp" } } };
+   const next = mergeUpdateManifest({ existingManifest: old, repo: REPO, tag: "v0.2.23", component: "android", androidApplicationId: "com.beyondbridge.remote", assetSizes: { "beyondbridge-v0.2.23-android-arm64.apk": 100 } });
+   assert.deepEqual(next.android, old.android);
+   assert.equal(next.beyondbridgeAndroid.arm64.applicationId, "com.beyondbridge.remote");
+   const bridge = mergeUpdateManifest({ existingManifest: next, repo: REPO, tag: "v0.2.23-migration", component: "android", androidApplicationId: "com.ldq.rdp", assetSizes: { "beyondbridge-v0.2.23-android-arm64.apk": 100 } });
+   assert.deepEqual(bridge.beyondbridgeAndroid, next.beyondbridgeAndroid);
+   assert.equal(bridge.android.arm64.applicationId, "com.ldq.rdp");
+ });

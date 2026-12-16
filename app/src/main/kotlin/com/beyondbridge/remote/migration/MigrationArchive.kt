@@ -144,18 +144,41 @@ object MigrationArchive {
     }
     // Keep an app-private rollback copy when an import replaces existing settings.
     val backup = File(context.noBackupFilesDir, "migration-backup-${System.currentTimeMillis()}").apply { mkdirs() }
-    files.forEach { (name, data) ->
+    val originalFiles = files.keys.associateWith { name ->
       val target = File(context.filesDir, name.removePrefix("files/"))
-      if (target.isFile) File(backup, name).apply { parentFile!!.mkdirs(); target.copyTo(this) }
+      require(!target.exists() || target.isFile) { "目标配置不是普通文件" }
+      require(!target.exists() || target.length() <= LIMIT)
+      if (target.isFile) target.readBytes().also { previous ->
+        File(backup, name).apply { parentFile!!.mkdirs(); writeBytes(previous) }
+      } else null
+    }
+    val originalPreferences = parsedPreferences.keys.associateWith { context.getSharedPreferences(it, Context.MODE_PRIVATE).all.toMap() }
+    fun writeFile(name: String, bytes: ByteArray) {
+      val target = File(context.filesDir, name.removePrefix("files/"))
       target.parentFile!!.mkdirs()
       val staged = File(target.parentFile, "${target.name}.migration.tmp")
-      staged.writeBytes(data)
-      check(staged.renameTo(target)) { "写入设置失败，请保留原应用后重试" }
+      try { staged.writeBytes(bytes); check(staged.renameTo(target)) { "写入设置失败" } }
+      finally { staged.delete() }
     }
-    parsedPreferences.forEach { (name, values) ->
-      val editor = context.getSharedPreferences(name, Context.MODE_PRIVATE).edit()
-      values.forEach { (key, value) -> BrandStorageMigration.putPreference(editor, key, value) }
-      check(editor.commit()) { "保存迁移设置失败" }
+    try {
+      files.forEach { (name, data) -> writeFile(name, data) }
+      parsedPreferences.forEach { (name, values) ->
+        val editor = context.getSharedPreferences(name, Context.MODE_PRIVATE).edit()
+        values.forEach { (key, value) -> BrandStorageMigration.putPreference(editor, key, value) }
+        check(editor.commit()) { "保存迁移设置失败" }
+      }
+    } catch (error: Exception) {
+      originalFiles.forEach { (name, bytes) ->
+        runCatching { if (bytes == null) File(context.filesDir, name.removePrefix("files/")).delete() else writeFile(name, bytes) }.onFailure { error.addSuppressed(it) }
+      }
+      originalPreferences.forEach { (name, values) ->
+        runCatching {
+          val editor = context.getSharedPreferences(name, Context.MODE_PRIVATE).edit().clear()
+          values.forEach { (key, value) -> BrandStorageMigration.putPreference(editor, key, value) }
+          check(editor.commit())
+        }.onFailure { error.addSuppressed(it) }
+      }
+      throw error
     }
   }
 }

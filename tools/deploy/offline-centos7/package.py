@@ -8,7 +8,7 @@ from pathlib import Path
 import tarfile
 
 PROGRAM_SHA = "34796435e729a3f77457684ccd5d4a8b3f3367b51edf4845025e592dee78a339"
-NAME = "bb-relay-centos7-offline-v0.2.12"
+NAME = "beyondbridge-relay-centos7-offline-v0.2.12"
 
 
 def digest(data):

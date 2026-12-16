@@ -53,6 +53,7 @@ export function mergeUpdateManifest({
   notes = "",
   sha256SumsText = "",
   assetSizes = {},
+  androidApplicationId = "com.ldq.rdp",
 }) {
   const prev = existingManifest && typeof existingManifest === "object" ? existingManifest : {};
   const shaMap = parseSha256Sums(sha256SumsText);
@@ -68,6 +69,7 @@ export function mergeUpdateManifest({
     windows: prev.windows && typeof prev.windows === "object" ? structuredClone(prev.windows) : {},
     darwin: prev.darwin && typeof prev.darwin === "object" ? structuredClone(prev.darwin) : {},
     android: prev.android && typeof prev.android === "object" ? structuredClone(prev.android) : {},
+    beyondbridgeAndroid: prev.beyondbridgeAndroid && typeof prev.beyondbridgeAndroid === "object" ? structuredClone(prev.beyondbridgeAndroid) : {},
     relay: prev.relay && typeof prev.relay === "object" ? structuredClone(prev.relay) : null,
   };
 
@@ -148,7 +150,10 @@ export function mergeUpdateManifest({
     const fallbackApk = [...allFileNames].find((n) => /-android-arm64-debug\.apk$/i.test(n));
     const apkFile = signedApk || fallbackApk;
     if (apkFile) {
-      next.android.arm64 = {
+      if (!["com.ldq.rdp", "com.beyondbridge.remote"].includes(androidApplicationId)) throw new Error("Unsupported Android applicationId");
+      const channel = androidApplicationId === "com.ldq.rdp" ? "android" : "beyondbridgeAndroid";
+      next[channel].arm64 = {
+        applicationId: androidApplicationId,
         version: cleanVer,
         versionCode: computeAndroidVersionCode(cleanVer),
         tag,
@@ -236,6 +241,7 @@ function main() {
     notes,
     sha256SumsText,
     assetSizes,
+    androidApplicationId: args["android-application-id"] || "com.beyondbridge.remote",
   });
 
   fs.mkdirSync(path.dirname(path.resolve(outPath)), { recursive: true });

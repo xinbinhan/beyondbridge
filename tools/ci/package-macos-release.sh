@@ -294,7 +294,7 @@ done
 for OLD_PROCESS in ldq-remote ldq-remote-service ldq-remote-streamer ldq-remote-viewer; do
   /usr/bin/pkill -TERM -x "$OLD_PROCESS" >/dev/null 2>&1 || true
 done
-/bin/sleep 1
+/bin/sleep 9
 for OLD_PROCESS in ldq-remote ldq-remote-service ldq-remote-streamer ldq-remote-viewer; do
   /usr/bin/pkill -KILL -x "$OLD_PROCESS" >/dev/null 2>&1 || true
 done
@@ -388,6 +388,22 @@ if [ "$WAS_INSTALLED" = "1" ] && [ -x "$TARGET_APP/Contents/MacOS/beyondbridge-s
   START_FLAG="false"
   [ "$WAS_RUNNING" = "1" ] && START_FLAG="true"
   if /usr/bin/env -u TMPDIR "$TARGET_APP/Contents/MacOS/beyondbridge-service" service sync-installed -notify-updating=false -start="$START_FLAG" >/dev/null 2>&1; then
+    # An updater from the old package resumes after installer exits. Forward its
+    # service command to the new binary so it cannot recreate the old daemon.
+    LEGACY_SERVICE="/Library/Application Support/ldq-remote/bin/ldq-remote-service"
+    if [ -f "$LEGACY_SERVICE" ] && [ ! -L "$LEGACY_SERVICE" ]; then
+      MIGRATION_BACKUP="/Library/Application Support/beyondbridge/migration-backup"
+      /usr/bin/install -d -o root -g wheel -m 700 "$MIGRATION_BACKUP"
+      if [ ! -f "$MIGRATION_BACKUP/ldq-remote-service" ]; then
+        /bin/cp -p "$LEGACY_SERVICE" "$MIGRATION_BACKUP/ldq-remote-service"
+      fi
+      /bin/cat > "$LEGACY_SERVICE" <<'FORWARD_EOF'
+#!/bin/sh
+exec "/Applications/BB远控.app/Contents/MacOS/beyondbridge-service" "$@"
+FORWARD_EOF
+      /usr/sbin/chown root:wheel "$LEGACY_SERVICE"
+      /bin/chmod 755 "$LEGACY_SERVICE"
+    fi
     # Only remove the old bundle after its service paths were migrated successfully.
     /bin/rm -rf "/Applications/LDQ远程.app"
   fi

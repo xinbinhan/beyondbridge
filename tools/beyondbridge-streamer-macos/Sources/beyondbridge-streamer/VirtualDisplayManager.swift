@@ -534,6 +534,7 @@ final class MacVirtualDisplayManager {
         backupLock.lock()
         defer { backupLock.unlock() }
         let url = backupFileURL()
+        LegacyBackupMigration.recoverFile(to: url, legacyTemporaryName: "ldq-display-topology-backup.json")
         guard let data = try? Data(contentsOf: url) else {
             return false
         }

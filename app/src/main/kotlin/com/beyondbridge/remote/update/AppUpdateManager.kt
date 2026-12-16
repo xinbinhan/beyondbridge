@@ -258,14 +258,18 @@ fun parseAndroidUpdateManifest(
   jsonText: String,
   currentVersion: String = BuildConfig.VERSION_NAME,
   currentVersionCode: Int = BuildConfig.VERSION_CODE,
+  applicationId: String = BuildConfig.APPLICATION_ID,
 ): AndroidUpdateInfo {
   val root = TunnelClientManager.parseJsonObject(jsonText)
   val repo = root.strField("repository", "xinbinhan/beyondbridge").ifBlank { "xinbinhan/beyondbridge" }
-  val androidObj = root["android"] as? Map<*, *>
+  val channel = if (applicationId == "com.ldq.rdp") "android" else "beyondbridgeAndroid"
+  val androidObj = root[channel] as? Map<*, *>
     ?: error("更新清单缺少 Android 平台信息")
   val targetObj = androidObj["arm64"] as? Map<*, *>
     ?: error("更新清单未包含 arm64 架构版本信息")
 
+  val targetPackage = targetObj.strField("applicationId", if (channel == "android") "com.ldq.rdp" else applicationId)
+  require(targetPackage == applicationId) { "更新包与当前应用身份不匹配，请使用应用迁移功能" }
   val latestVersion = stripVersionPrefix(targetObj.strField("version"))
   if (latestVersion.isBlank()) {
     error("更新清单版本号为空")

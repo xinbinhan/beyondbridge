@@ -421,8 +421,9 @@ func TestCompactPairURIV2AndLegacyV1Compatibility(t *testing.T) {
 		LocalAddrs:      []string{"172.18.0.1:52341", "192.168.1.8:52341", "10.0.0.2:52341", "198.18.0.5:52341"},
 	}, secret)
 
-	if len(compact) > 170 {
-		t.Fatalf("expected compact QR URI <= 170 chars, got len=%d (%s)", len(compact), compact)
+	// The canonical scheme is longer; the encoded pairing payload stays compact.
+	if len(compact) > 180 {
+		t.Fatalf("expected compact QR URI <= 180 chars, got len=%d (%s)", len(compact), compact)
 	}
 	if strings.Contains(compact, "%3A") || strings.Contains(compact, "%2C") {
 		t.Fatalf("expected unescaped delimiters in compact QR URI: %s", compact)

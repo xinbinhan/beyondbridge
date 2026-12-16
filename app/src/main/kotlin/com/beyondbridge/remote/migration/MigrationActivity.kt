@@ -33,7 +33,9 @@ class MigrationActivity : ComponentActivity() {
         var imported by remember { mutableStateOf(false) }
         val legacy = BuildConfig.APPLICATION_ID == BrandStorageMigration.LEGACY_PACKAGE
         val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-          if (uri != null) {
+          if (uri != null && com.beyondbridge.remote.rdp.RemoteSessionCoordinator.hasActiveSession.value) {
+            result = "请先断开远程会话，再导入迁移文件。"
+          } else if (uri != null) {
             busy = true
             scope.launch {
               try {

@@ -8,12 +8,12 @@ BASE_DIR=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 SOURCE_BIN="$BASE_DIR/beyondbridge-relay"
 EXPECTED_SHA=34796435e729a3f77457684ccd5d4a8b3f3367b51edf4845025e592dee78a339
 VERSION=v0.2.12
-BIN=/usr/local/bin/bb-relay
-CONFIG_DIR=/etc/bb-relay
+BIN=/usr/local/bin/beyondbridge-relay
+CONFIG_DIR=/etc/beyondbridge-relay
 ENV_FILE="$CONFIG_DIR/relay.env"
-UNIT=/etc/systemd/system/bb-relay.service
-SERVICE=bb-relay.service
-ACCOUNT=bb-relay
+UNIT=/etc/systemd/system/beyondbridge-relay.service
+SERVICE=beyondbridge-relay.service
+ACCOUNT=beyondbridge-relay
 OS_FILE=/etc/os-release
 SYSTEMD_MARKER=/run/systemd/system
 RUNTIME=/run
@@ -22,6 +22,9 @@ CHECK_ONLY=0
 WORK=""
 STAGE=""
 ROLLBACK=0
+LEGACY_MIGRATED=0
+LEGACY_ACTIVE=0
+LEGACY_ENABLED=0
 WAS_ACTIVE=0
 WAS_ENABLED=0
 FW_RUNTIME=""
@@ -109,15 +112,15 @@ ensure_account() {
   gid=$(printf '%s\n' "$passwd_entry" | awk -F: '{print $4}')
   shell=$(printf '%s\n' "$passwd_entry" | awk -F: '{print $7}')
   [[ "$uid" =~ ^[0-9]+$ && "$uid" != 0 && "$gid" == "$account_gid" ]] || die '已有服务账户身份不安全'
-  case "$shell" in /sbin/nologin|/usr/sbin/nologin|/bin/false) ;; *) die '已有 bb-relay 账户允许交互登录，停止安装' ;; esac
+  case "$shell" in /sbin/nologin|/usr/sbin/nologin|/bin/false) ;; *) die '已有 beyondbridge-relay 账户允许交互登录，停止安装' ;; esac
 }
 
 read_or_generate_token() {
   local token
   if [[ -e "$ENV_FILE" ]]; then
     # Accept exactly the documented single assignment; do not evaluate shell code.
-    [[ $(grep -c '^BB_RELAY_TOKEN=' "$ENV_FILE") == 1 ]] || die '已有配置中的密钥字段缺失或重复'
-    token=$(sed -n 's/^BB_RELAY_TOKEN=//p' "$ENV_FILE")
+    [[ $(grep -c '^BEYONDBRIDGE_RELAY_TOKEN=' "$ENV_FILE") == 1 ]] || die '已有配置中的密钥字段缺失或重复'
+    token=$(sed -n 's/^BEYONDBRIDGE_RELAY_TOKEN=//p' "$ENV_FILE")
     [[ "$token" =~ ^[0-9a-fA-F]{64}$ ]] || die '已有密钥格式异常，停止安装以免覆盖原密钥'
     say '保留已有节点密钥。' >&2
   else
@@ -135,10 +138,10 @@ After=network.target
 
 [Service]
 Type=simple
-User=bb-relay
-Group=bb-relay
-EnvironmentFile=/etc/bb-relay/relay.env
-ExecStart=/usr/local/bin/bb-relay server -listen 0.0.0.0:34880 -probe-listen 0.0.0.0:34881 -token ${BB_RELAY_TOKEN} -max-relay-mbps 50 -max-rooms 32
+User=beyondbridge-relay
+Group=beyondbridge-relay
+EnvironmentFile=/etc/beyondbridge-relay/relay.env
+ExecStart=/usr/local/bin/beyondbridge-relay server -listen 0.0.0.0:34880 -probe-listen 0.0.0.0:34881 -token ${BEYONDBRIDGE_RELAY_TOKEN} -max-relay-mbps 50 -max-rooms 32
 Restart=on-failure
 RestartSec=3
 NoNewPrivileges=true
@@ -181,7 +184,7 @@ cleanup() {
     for name in binary unit env; do
       case "$name" in binary) path=$BIN ;; unit) path=$UNIT ;; env) path=$ENV_FILE ;; esac
       if [[ -f "$WORK/$name" ]]; then
-        restore=$(mktemp "$(dirname -- "$path")/.bb-relay-restore.XXXXXX")
+        restore=$(mktemp "$(dirname -- "$path")/.beyondbridge-relay-restore.XXXXXX")
         if cp -p -- "$WORK/$name" "$restore"; then mv -f -- "$restore" "$path"; else rm -f -- "$restore"; fi
       else
         rm -f -- "$path"
@@ -191,32 +194,56 @@ cleanup() {
     systemctl daemon-reload
     if [[ "$WAS_ENABLED" == 1 ]]; then systemctl enable "$SERVICE" >/dev/null 2>&1; else systemctl disable "$SERVICE" >/dev/null 2>&1; fi
     if [[ "$WAS_ACTIVE" == 1 ]] && ! systemctl start "$SERVICE"; then
-      say '原服务未能重新启动，请检查 journalctl -u bb-relay。' >&2
+      say '原服务未能重新启动，请检查 journalctl -u beyondbridge-relay。' >&2
     fi
     for port in $FW_RUNTIME; do firewall-cmd --zone="$ZONE" --remove-port="$port" >/dev/null 2>&1; done
     for port in $FW_PERMANENT; do firewall-cmd --permanent --zone="$ZONE" --remove-port="$port" >/dev/null 2>&1; done
   fi
+  if [[ "$code" != 0 && "$LEGACY_MIGRATED" == 1 ]]; then
+    [[ "$LEGACY_ENABLED" != 1 ]] || systemctl enable bb-relay.service >/dev/null 2>&1
+    [[ "$LEGACY_ACTIVE" != 1 ]] || systemctl start bb-relay.service
+  fi
   [[ -z "$STAGE" ]] || rm -f -- "$STAGE"
-  if [[ -n "$WORK" && "$WORK" == "$RUNTIME"/bb-relay-install.* ]]; then rm -rf -- "$WORK"; fi
+  if [[ -n "$WORK" && "$WORK" == "$RUNTIME"/beyondbridge-relay-install.* ]]; then rm -rf -- "$WORK"; fi
   exit "$code"
+}
+
+migrate_legacy_node() {
+  local old_env=/etc/bb-relay/relay.env
+  [[ -f "$old_env" ]] || return 0
+  safe_dir /etc/bb-relay
+  safe_file "$old_env"
+  safe_file /etc/systemd/system/bb-relay.service
+  safe_file /usr/local/bin/bb-relay
+  install -d -o root -g root -m 0700 "$CONFIG_DIR"
+  if [[ ! -f "$ENV_FILE" ]]; then
+    sed 's/^BB_RELAY_/BEYONDBRIDGE_RELAY_/' "$old_env" > "$ENV_FILE"
+    chmod 0600 "$ENV_FILE"
+  fi
+  systemctl is-active --quiet bb-relay.service && LEGACY_ACTIVE=1 || true
+  systemctl is-enabled --quiet bb-relay.service && LEGACY_ENABLED=1 || true
+  LEGACY_MIGRATED=1
+  systemctl stop bb-relay.service
+  systemctl disable bb-relay.service >/dev/null 2>&1 || true
 }
 
 install_node() {
   local token
   safe_dir "$RUNTIME"
-  safe_file "$RUNTIME/bb-relay-install.lock"
-  exec 9>"$RUNTIME/bb-relay-install.lock"
+  safe_file "$RUNTIME/beyondbridge-relay-install.lock"
+  exec 9>"$RUNTIME/beyondbridge-relay-install.lock"
   flock -n 9 || die '另一个安装任务正在执行'
-  WORK=$(mktemp -d "$RUNTIME/bb-relay-install.XXXXXX")
+  WORK=$(mktemp -d "$RUNTIME/beyondbridge-relay-install.XXXXXX")
   trap cleanup EXIT
   trap 'exit 130' INT
   trap 'exit 143' TERM
   # Hash the protected staged copy before ever executing it (avoid source-file races).
-  STAGE=$(mktemp "$(dirname -- "$BIN")/.bb-relay-stage.XXXXXX")
+  STAGE=$(mktemp "$(dirname -- "$BIN")/.beyondbridge-relay-stage.XXXXXX")
   install -o root -g root -m 0700 -- "$SOURCE_BIN" "$STAGE"
   verify_binary "$STAGE"
   if command -v restorecon >/dev/null; then restorecon "$STAGE"; fi
   [[ $("$STAGE" version) == "Beyond Bridge Service $VERSION" ]] || die '程序版本检查失败'
+  migrate_legacy_node
   ensure_account
   token=$(read_or_generate_token)
   [[ ! -f "$BIN" ]] || cp -p -- "$BIN" "$WORK/binary"
@@ -230,7 +257,7 @@ install_node() {
   mv -f -- "$STAGE" "$BIN"
   STAGE=""
   install -d -o root -g root -m 0700 "$CONFIG_DIR"
-  printf 'BB_RELAY_TOKEN=%s\n' "$token" > "$ENV_FILE"
+  printf 'BEYONDBRIDGE_RELAY_TOKEN=%s\n' "$token" > "$ENV_FILE"
   chmod 0600 "$ENV_FILE"
   chown root:root "$ENV_FILE"
   unset token
@@ -240,14 +267,20 @@ install_node() {
   systemctl enable "$SERVICE"
   systemctl start "$SERVICE"
   sleep 1
-  systemctl is-active --quiet "$SERVICE" || die '服务未正常运行；请查看 journalctl -u bb-relay（密钥请勿公开）'
+  systemctl is-active --quiet "$SERVICE" || die '服务未正常运行；请查看 journalctl -u beyondbridge-relay（密钥请勿公开）'
   open_firewall
+  if [[ "$LEGACY_MIGRATED" == 1 ]]; then
+    install -d -o root -g root -m 0700 "$CONFIG_DIR/migration-backup"
+    if [[ -f /etc/systemd/system/bb-relay.service ]]; then mv /etc/systemd/system/bb-relay.service "$CONFIG_DIR/migration-backup/bb-relay.service"; fi
+    if [[ -f /usr/local/bin/bb-relay ]]; then mv /usr/local/bin/bb-relay "$CONFIG_DIR/migration-backup/bb-relay"; fi
+    systemctl daemon-reload
+  fi
   ROLLBACK=0
-  say '安装完成：P2P 打洞 + 中继，低权限 bb-relay 用户，开机自启。'
+  say '安装完成：P2P 打洞 + 中继，低权限 beyondbridge-relay 用户，开机自启。'
   say '端口：UDP 34880、34881；单房间中继限速 50Mbps；最多 32 个房间。'
   say '请在机房出口映射这两个 UDP 端口到本机，保持内外端口一致。'
-  say '查看运行状态：systemctl is-active bb-relay'
-  say "仅在本机查看密钥：sed -n 's/^BB_RELAY_TOKEN=//p' /etc/bb-relay/relay.env"
+  say '查看运行状态：systemctl is-active beyondbridge-relay'
+  say "仅在本机查看密钥：sed -n 's/^BEYONDBRIDGE_RELAY_TOKEN=//p' /etc/beyondbridge-relay/relay.env"
   say '该程序版本的密钥仍会进入进程参数，请勿给不可信用户本机登录权限。'
 }
 

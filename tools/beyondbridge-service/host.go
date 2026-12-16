@@ -44,10 +44,10 @@ type HostConfig struct {
 	AutoPinClients      bool // Automatically pin client cert fingerprint after mutual EKM+token proof succeeds
 	LanPairPort         int  // 0 = default 34881, -1 = disabled, -2 = ephemeral port :0
 	EnableHostPipe      bool
-	InServiceMode       bool                       // True when HostService runs in-process inside BeyondBridgeTunnelService
-	OnSendSAS           func() error               // Optional Session 0 SendSAS hook for Ctrl+Alt+Del
+	InServiceMode       bool                           // True when HostService runs in-process inside BeyondBridgeTunnelService
+	OnSendSAS           func() error                   // Optional Session 0 SendSAS hook for Ctrl+Alt+Del
 	WallpaperProvider   func() ([]byte, string, error) // Optional custom wallpaper snapshot provider for tests
-	STUNProbeAddrs      []string                   // Optional override STUN servers for host NAT detection; nil uses defaults, empty non-nil disables external STUN
+	STUNProbeAddrs      []string                       // Optional override STUN servers for host NAT detection; nil uses defaults, empty non-nil disables external STUN
 	StopEventHandle     uint64
 	SASEventHandle      uint64
 	SessionEventHandle  uint64
@@ -64,38 +64,38 @@ type familyRegHealth struct {
 }
 
 type HostService struct {
-	cfg                HostConfig
-	hostName           string
-	identity           *DeviceIdentity
-	trusted            *TrustedClientStore
-	pairing            *PairingManager
-	replay             *ReplayGuard
-	limiter            *FailLimiter
-	dsMu               sync.RWMutex
-	ds                 *dualStackTransport
-	slot4              *familyTransportSlot
-	slot6              *familyTransportSlot
-	rebindMu           sync.Mutex
-	srvMu              sync.RWMutex
-	relayEntries       []RelayServerEntry
-	configuredSrv4     []*net.UDPAddr
-	configuredSrv6     []*net.UDPAddr
-	srvAddrs4          []*net.UDPAddr
-	srvAddrs6          []*net.UDPAddr
-	srvAddrSet         map[string]bool
-	configuredSecrets  map[string]string
-	srvSecrets         map[string]string
-	upnpMu             sync.Mutex
-	upnp               *upnpMapping
-	upnpBusy           atomic.Bool
-	upnpWarned         atomic.Bool
-	ignorePunch        bool
-	pairNotifyCh       chan struct{}
-	regNotifyCh        chan struct{}
-	lanPairPortMu      sync.Mutex
-	lanPairPortBound   int
-	lanPairConn        *net.UDPConn
-	extend             *ExtendDisplayManager
+	cfg                        HostConfig
+	hostName                   string
+	identity                   *DeviceIdentity
+	trusted                    *TrustedClientStore
+	pairing                    *PairingManager
+	replay                     *ReplayGuard
+	limiter                    *FailLimiter
+	dsMu                       sync.RWMutex
+	ds                         *dualStackTransport
+	slot4                      *familyTransportSlot
+	slot6                      *familyTransportSlot
+	rebindMu                   sync.Mutex
+	srvMu                      sync.RWMutex
+	relayEntries               []RelayServerEntry
+	configuredSrv4             []*net.UDPAddr
+	configuredSrv6             []*net.UDPAddr
+	srvAddrs4                  []*net.UDPAddr
+	srvAddrs6                  []*net.UDPAddr
+	srvAddrSet                 map[string]bool
+	configuredSecrets          map[string]string
+	srvSecrets                 map[string]string
+	upnpMu                     sync.Mutex
+	upnp                       *upnpMapping
+	upnpBusy                   atomic.Bool
+	upnpWarned                 atomic.Bool
+	ignorePunch                bool
+	pairNotifyCh               chan struct{}
+	regNotifyCh                chan struct{}
+	lanPairPortMu              sync.Mutex
+	lanPairPortBound           int
+	lanPairConn                *net.UDPConn
+	extend                     *ExtendDisplayManager
 	activeConnsMu              sync.Mutex
 	activeConns                map[*quic.Conn]string
 	filePeersMu                sync.Mutex
@@ -123,70 +123,70 @@ type HostService struct {
 	activeStreamIsExtend       bool
 	activeStreamNotifyEnded    func(reason, by string)
 	activeStreamConn           *quic.Conn
-	wallpaperFetchMu    sync.Mutex
-	wallpaperMu         sync.Mutex
-	wallpaperSrc        wallpaperCandidateSource
-	wallpaperSnap       WallpaperSnapshot
-	wallpaperCheckedAt  time.Time
-	wallpaperRefreshing atomic.Bool
-	pairCommitMu        sync.Mutex
-	activePairCommits   map[string]chan struct{}
-	regProbeMu         sync.Mutex
-	regRttMs           map[string]int64
-	regFirstDone       bool
-	healthMu           sync.Mutex
-	lastObservedPub    map[string]string
-	lastJoinSig        string
-	lastJoinLogAt      time.Time
-	punchBurstsMu      sync.Mutex
-	punchBursts        map[string]time.Time
-	aggPunchMu          sync.Mutex
-	aggPunchActive      atomic.Bool
-	aggSlotCancel       context.CancelFunc
-	aggSlotDone         chan struct{}
-	aggSlotFP           string
-	aggPunchSeen        map[string]time.Time
-	hostNatMu              sync.Mutex
-	hostNatProbeMu         sync.Mutex
-	hostNatObsByTarget     map[string]*net.UDPAddr
-	hostNatSecrets         map[string]string
-	hostNatProbeTargets    []*net.UDPAddr
-	hostNatProbeSeen       map[string]bool
-	hostNatProbeSeqGen     int
-	hostNatObsCh           chan struct{}
-	hostNatResult          NATDetectionResult
-	hostNatUpdatedAt       time.Time
-	hostNatRefreshing      atomic.Bool
-	hostNatSent            map[string]time.Time
-	hostNatLastLog         string
+	wallpaperFetchMu           sync.Mutex
+	wallpaperMu                sync.Mutex
+	wallpaperSrc               wallpaperCandidateSource
+	wallpaperSnap              WallpaperSnapshot
+	wallpaperCheckedAt         time.Time
+	wallpaperRefreshing        atomic.Bool
+	pairCommitMu               sync.Mutex
+	activePairCommits          map[string]chan struct{}
+	regProbeMu                 sync.Mutex
+	regRttMs                   map[string]int64
+	regFirstDone               bool
+	healthMu                   sync.Mutex
+	lastObservedPub            map[string]string
+	lastJoinSig                string
+	lastJoinLogAt              time.Time
+	punchBurstsMu              sync.Mutex
+	punchBursts                map[string]time.Time
+	aggPunchMu                 sync.Mutex
+	aggPunchActive             atomic.Bool
+	aggSlotCancel              context.CancelFunc
+	aggSlotDone                chan struct{}
+	aggSlotFP                  string
+	aggPunchSeen               map[string]time.Time
+	hostNatMu                  sync.Mutex
+	hostNatProbeMu             sync.Mutex
+	hostNatObsByTarget         map[string]*net.UDPAddr
+	hostNatSecrets             map[string]string
+	hostNatProbeTargets        []*net.UDPAddr
+	hostNatProbeSeen           map[string]bool
+	hostNatProbeSeqGen         int
+	hostNatObsCh               chan struct{}
+	hostNatResult              NATDetectionResult
+	hostNatUpdatedAt           time.Time
+	hostNatRefreshing          atomic.Bool
+	hostNatSent                map[string]time.Time
+	hostNatLastLog             string
 	hostStunEgress             []string
 	hostExtraEgressObs         []EgressNATObservation
 	hostNatHasDynamicExtra     bool
 	hostStunSecondaryUpdatedAt time.Time
 	hostSecondarySTUNTargets   map[string]*net.UDPAddr
 	hostStunLastIPSet          string
-	clientPubMu            sync.Mutex
-	clientPublicEPs        map[string][]clientRecordedPubEP
-	pairPunchSecretsMu  sync.Mutex
-	pairPunchSecrets    map[string]string
-	ephemMu             sync.Mutex
-	ephemClosers        map[uint64]func()
-	ephemSeq            atomic.Uint64
-	ephemCount          atomic.Int32
-	famHealth          map[string]*familyRegHealth
-	registerInterval   time.Duration
-	ackTimeout         time.Duration
-	rebindCooldownBase time.Duration
-	desiredBindIPsFn   func(bindIP string, wantV4, wantV6 bool) (string, string, bool, bool)
-	rebindNewSlotFn    func(fam, bindIP string) (*familyTransportSlot, error)
-	runCtx             context.Context
-	runTLSCfg          *tls.Config
-	runQCfg            *quic.Config
-	runOnControl       func(raw []byte, remote *net.UDPAddr, fam string)
-	runOnControlMux    func(raw []byte, remote *net.UDPAddr, fam string, relaySlot uint32)
-	runOnConn          func(conn *quic.Conn, mux *mediaMuxPacketConn, fam string)
-	closeCh            chan struct{}
-	closeOne           sync.Once
+	clientPubMu                sync.Mutex
+	clientPublicEPs            map[string][]clientRecordedPubEP
+	pairPunchSecretsMu         sync.Mutex
+	pairPunchSecrets           map[string]string
+	ephemMu                    sync.Mutex
+	ephemClosers               map[uint64]func()
+	ephemSeq                   atomic.Uint64
+	ephemCount                 atomic.Int32
+	famHealth                  map[string]*familyRegHealth
+	registerInterval           time.Duration
+	ackTimeout                 time.Duration
+	rebindCooldownBase         time.Duration
+	desiredBindIPsFn           func(bindIP string, wantV4, wantV6 bool) (string, string, bool, bool)
+	rebindNewSlotFn            func(fam, bindIP string) (*familyTransportSlot, error)
+	runCtx                     context.Context
+	runTLSCfg                  *tls.Config
+	runQCfg                    *quic.Config
+	runOnControl               func(raw []byte, remote *net.UDPAddr, fam string)
+	runOnControlMux            func(raw []byte, remote *net.UDPAddr, fam string, relaySlot uint32)
+	runOnConn                  func(conn *quic.Conn, mux *mediaMuxPacketConn, fam string)
+	closeCh                    chan struct{}
+	closeOne                   sync.Once
 }
 
 func StartHost(cfg HostConfig) (*HostService, error) {
@@ -2893,7 +2893,7 @@ func (h *HostService) Run(ctx context.Context) error {
 }
 
 func (h *HostService) isStrictAllowlistActive() bool {
-	if h == nil {
+	if h == nil || h.trusted == nil {
 		return true
 	}
 	return h.cfg.StrictMTLS || h.trusted.HasStaticAllowlist() || (!h.cfg.AutoPinClients && h.trusted.Count() > 0)
@@ -3652,7 +3652,7 @@ func (h *HostService) getPairPunchSecret(clientFP string) string {
 }
 
 func (h *HostService) verifyPunchCoordForPeer(pkt *ControlPacket, clientFP string) (coordSecret string, peerAllowed bool, ok bool) {
-	if h == nil || pkt == nil {
+	if h == nil || h.trusted == nil || pkt == nil {
 		return "", false, false
 	}
 	normFP := NormalizeFingerprint(clientFP)
@@ -3672,7 +3672,7 @@ func (h *HostService) verifyPunchCoordForPeer(pkt *ControlPacket, clientFP strin
 }
 
 func (h *HostService) resolveAggressivePunchAuth(clientFP, explicitSecret string) (purpose, secret string, isPairing bool, ok bool) {
-	if h == nil {
+	if h == nil || h.trusted == nil {
 		return "", "", false, false
 	}
 	normFP := NormalizeFingerprint(clientFP)
