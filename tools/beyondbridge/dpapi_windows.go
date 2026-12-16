@@ -12,8 +12,9 @@ import (
 )
 
 const (
-	dpapiSecretPrefix  = "dpapi:v1:"
-	dpapiSecretEntropy = "beyondbridge-profile-secret-v1"
+	dpapiSecretPrefix        = "dpapi:v1:"
+	dpapiSecretEntropy       = "beyondbridge-profile-secret-v1"
+	legacyDPAPISecretEntropy = "ldq-remote-profile-secret-v1"
 )
 
 func protectProfileSecret(plain string) (string, error) {
@@ -61,27 +62,31 @@ func unprotectProfileSecret(stored string) (plain string, wasPlaintext bool, err
 	if decErr != nil || len(cipherBytes) == 0 {
 		return "", false, errors.New("invalid encrypted profile secret")
 	}
-	entropyBytes := []byte(dpapiSecretEntropy)
-	inBlob := windows.DataBlob{
-		Size: uint32(len(cipherBytes)),
-		Data: &cipherBytes[0],
+	plain, err = unprotectProfileSecretWithEntropy(cipherBytes, dpapiSecretEntropy)
+	if err == nil {
+		return plain, false, nil
 	}
-	entropyBlob := windows.DataBlob{
-		Size: uint32(len(entropyBytes)),
-		Data: &entropyBytes[0],
-	}
+	plain, err = unprotectProfileSecretWithEntropy(cipherBytes, legacyDPAPISecretEntropy)
+	// Signal the caller to re-encrypt successfully recovered legacy credentials.
+	return plain, err == nil, err
+}
+
+func unprotectProfileSecretWithEntropy(cipherBytes []byte, entropy string) (string, error) {
+	entropyBytes := []byte(entropy)
+	inBlob := windows.DataBlob{Size: uint32(len(cipherBytes)), Data: &cipherBytes[0]}
+	entropyBlob := windows.DataBlob{Size: uint32(len(entropyBytes)), Data: &entropyBytes[0]}
 	var outBlob windows.DataBlob
 	if err := windows.CryptUnprotectData(&inBlob, nil, &entropyBlob, 0, nil, windows.CRYPTPROTECT_UI_FORBIDDEN, &outBlob); err != nil {
-		return "", false, err
+		return "", err
 	}
 	if outBlob.Data != nil {
 		defer windows.LocalFree(windows.Handle(unsafe.Pointer(outBlob.Data)))
 	}
 	if outBlob.Size == 0 || outBlob.Data == nil {
-		return "", false, errors.New("dpapi returned empty plaintext")
+		return "", errors.New("dpapi returned empty plaintext")
 	}
 	plainSlice := unsafe.Slice(outBlob.Data, outBlob.Size)
-	res := string(plainSlice)
+	result := string(plainSlice)
 	clear(plainSlice)
-	return res, false, nil
+	return result, nil
 }
