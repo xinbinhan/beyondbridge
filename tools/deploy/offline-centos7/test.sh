@@ -11,6 +11,9 @@ CONFIG_DIR="$TEST_ROOT/etc/beyondbridge-relay"
 ENV_FILE="$CONFIG_DIR/relay.env"
 UNIT="$TEST_ROOT/systemd/beyondbridge-relay.service"
 RUNTIME="$TEST_ROOT/run"
+LEGACY_CONFIG_DIR="$TEST_ROOT/etc/legacy-relay"
+LEGACY_UNIT="$TEST_ROOT/systemd/legacy-relay.service"
+LEGACY_BIN="$TEST_ROOT/bin/legacy-relay"
 SYSTEMD_MARKER="$RUNTIME/systemd/system"
 OS_FILE="$TEST_ROOT/os-release"
 SOURCE_BIN="$TEST_ROOT/payload"
@@ -173,4 +176,15 @@ bash "$TEST_ROOT/uninstall-fixture.sh" > "$TEST_ROOT/uninstall.log"
 bash "$TEST_ROOT/uninstall-fixture.sh" --purge > "$TEST_ROOT/purge.log"
 [[ ! -e "$BIN" && ! -e "$UNIT" && ! -e "$ENV_FILE" ]]
 echo 'PASS: uninstall preserves key, reinstall reuses it, explicit purge removes it'
+# Isolated legacy configuration migration, with an existing key that must not change.
+(
+  mkdir -m 700 -p "$LEGACY_CONFIG_DIR"
+  printf 'BB_RELAY_TOKEN=%s\n' "$token" > "$LEGACY_CONFIG_DIR/relay.env"
+  chmod 600 "$LEGACY_CONFIG_DIR/relay.env"
+  migrate_legacy_node
+  [[ $(sed -n 's/^BEYONDBRIDGE_RELAY_TOKEN=//p' "$ENV_FILE") == "$token" ]]
+  [[ -f "$LEGACY_CONFIG_DIR/relay.env" && "$LEGACY_MIGRATED" == 1 ]]
+)
+echo 'PASS: legacy node key copied without changing original'
 echo 'All offline installer fixture tests passed.'
+

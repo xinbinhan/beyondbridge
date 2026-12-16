@@ -22,6 +22,9 @@ CHECK_ONLY=0
 WORK=""
 STAGE=""
 ROLLBACK=0
+LEGACY_CONFIG_DIR=/etc/bb-relay
+LEGACY_UNIT=/etc/systemd/system/bb-relay.service
+LEGACY_BIN=/usr/local/bin/bb-relay
 LEGACY_MIGRATED=0
 LEGACY_ACTIVE=0
 LEGACY_ENABLED=0
@@ -200,6 +203,9 @@ cleanup() {
     for port in $FW_PERMANENT; do firewall-cmd --permanent --zone="$ZONE" --remove-port="$port" >/dev/null 2>&1; done
   fi
   if [[ "$code" != 0 && "$LEGACY_MIGRATED" == 1 ]]; then
+    [[ -e "$LEGACY_UNIT" || ! -f "$CONFIG_DIR/migration-backup/bb-relay.service" ]] || cp -p "$CONFIG_DIR/migration-backup/bb-relay.service" "$LEGACY_UNIT"
+    [[ -e "$LEGACY_BIN" || ! -f "$CONFIG_DIR/migration-backup/bb-relay" ]] || cp -p "$CONFIG_DIR/migration-backup/bb-relay" "$LEGACY_BIN"
+    systemctl daemon-reload
     [[ "$LEGACY_ENABLED" != 1 ]] || systemctl enable bb-relay.service >/dev/null 2>&1
     [[ "$LEGACY_ACTIVE" != 1 ]] || systemctl start bb-relay.service
   fi
@@ -209,12 +215,12 @@ cleanup() {
 }
 
 migrate_legacy_node() {
-  local old_env=/etc/bb-relay/relay.env
+  local old_env="$LEGACY_CONFIG_DIR/relay.env"
   [[ -f "$old_env" ]] || return 0
-  safe_dir /etc/bb-relay
+  safe_dir "$LEGACY_CONFIG_DIR"
   safe_file "$old_env"
-  safe_file /etc/systemd/system/bb-relay.service
-  safe_file /usr/local/bin/bb-relay
+  safe_file "$LEGACY_UNIT"
+  safe_file "$LEGACY_BIN"
   install -d -o root -g root -m 0700 "$CONFIG_DIR"
   if [[ ! -f "$ENV_FILE" ]]; then
     sed 's/^BB_RELAY_/BEYONDBRIDGE_RELAY_/' "$old_env" > "$ENV_FILE"
@@ -271,8 +277,8 @@ install_node() {
   open_firewall
   if [[ "$LEGACY_MIGRATED" == 1 ]]; then
     install -d -o root -g root -m 0700 "$CONFIG_DIR/migration-backup"
-    if [[ -f /etc/systemd/system/bb-relay.service ]]; then mv /etc/systemd/system/bb-relay.service "$CONFIG_DIR/migration-backup/bb-relay.service"; fi
-    if [[ -f /usr/local/bin/bb-relay ]]; then mv /usr/local/bin/bb-relay "$CONFIG_DIR/migration-backup/bb-relay"; fi
+    if [[ -f "$LEGACY_UNIT" ]]; then mv "$LEGACY_UNIT" "$CONFIG_DIR/migration-backup/bb-relay.service"; fi
+    if [[ -f "$LEGACY_BIN" ]]; then mv "$LEGACY_BIN" "$CONFIG_DIR/migration-backup/bb-relay"; fi
     systemctl daemon-reload
   fi
   ROLLBACK=0
