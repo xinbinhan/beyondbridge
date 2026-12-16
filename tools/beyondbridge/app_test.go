@@ -410,6 +410,15 @@ func TestFindRenamedDesktopCompanionBinaries(t *testing.T) {
 	if runtime.GOOS != "windows" {
 		t.Skip("仅 Windows 环境预构建 .exe 随行组件")
 	}
+	// Lookup should work without pre-existing build artifacts in the checkout.
+	fixture := t.TempDir()
+	for _, name := range []string{"beyondbridge-service.exe", "beyondbridge-viewer.exe"} {
+		if err := os.WriteFile(filepath.Join(fixture, name), []byte("MZ"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Chdir(fixture)
+
 	svcExe := FindTunnelBinaryPath()
 	if !strings.HasSuffix(strings.ToLower(svcExe), "beyondbridge-service.exe") {
 		t.Fatalf("expected FindTunnelBinaryPath to resolve beyondbridge-service.exe, got %q", svcExe)
