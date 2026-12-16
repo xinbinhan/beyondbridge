@@ -22,7 +22,7 @@ final class PhysicalDisplayModeManager {
             return token
         },
         fade: { token, from, to in
-            let result = CGDisplayFade(token, 0, from, to, 0, 0, 0, 1)
+            let result = CGDisplayFade(token, 0, CGDisplayBlendFraction(from), CGDisplayBlendFraction(to), 0, 0, 0, 1)
             if result != .success { fputs("[privacy-cleanup] fade \(from)->\(to) failed: \(result.rawValue)\n", stderr) }
             return result == .success
         },
