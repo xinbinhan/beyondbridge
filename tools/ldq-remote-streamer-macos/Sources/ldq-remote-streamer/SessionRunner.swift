@@ -27,6 +27,7 @@ private final class ActiveSessionContext {
     var videoStartupRecovery = VideoStartupRecovery()
     var cfg: StreamSessionConfig
     var stopSession = false
+    private var didTeardown = false
     var configDirty = false
     var forceIDR = true
     var bitrateDirty = false
@@ -95,14 +96,21 @@ private final class ActiveSessionContext {
     }
 
     func teardownAll() {
+        lock.lock()
+        if didTeardown { lock.unlock(); return }
+        didTeardown = true
+        stopSession = true
+        lock.unlock()
         teardownMedia()
         lock.lock()
         let privacy = cfg.privacyScreen
         lock.unlock()
         physicalModes.restoreAll(privacyCurtain: privacy ? physicalCurtain : nil)
-        vddManager.deactivate()
-        physicalCurtain.close()
+        vddManager.deactivate(permanently: true)
+        physicalCurtain.close(permanently: true)
         physicalModes.releasePrivacyTransition()
+        fputs("[privacy-cleanup] session teardown completed\n", stderr)
+        fflush(stderr)
     }
 }
 
@@ -145,6 +153,11 @@ final class StreamServerRuntime {
                 continue
             }
             handleClient(clientFD: clientFD)
+            if ScreenCapturer.requiresProcessRecycle {
+                fputs("[privacy-cleanup] capture stop was uncertain; exiting cleaned-up helper to release WindowServer resources\n", stderr)
+                fflush(stderr)
+                return
+            }
         }
     }
 
@@ -236,6 +249,7 @@ final class StreamServerRuntime {
         let caretProbe = CaretProbeSession()
         defer { caretProbe.stop() }
         let state = ActiveSessionContext(cfg: initialCfg)
+        defer { state.teardownAll() }
         state.unlockTransition.begin(nowNs: DispatchTime.now().uptimeNanoseconds,
             passwordBytes: pendingUnlockPw?.count ?? 0, loginWindow: sessionMode == .loginWindow)
         if sessionMode == .loginWindow {

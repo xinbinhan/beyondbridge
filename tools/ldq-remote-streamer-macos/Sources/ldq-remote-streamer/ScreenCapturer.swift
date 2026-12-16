@@ -23,6 +23,15 @@ protocol VideoCaptureSource: AnyObject {
 }
 
 final class ScreenCapturer: NSObject, SCStreamOutput, SCStreamDelegate, VideoCaptureSource {
+    private static let cleanupLock = NSLock()
+    private static var uncertainCleanup = false
+    static var requiresProcessRecycle: Bool {
+        cleanupLock.lock(); defer { cleanupLock.unlock() }
+        return uncertainCleanup
+    }
+    private static func markUncertainCleanup() {
+        cleanupLock.lock(); uncertainCleanup = true; cleanupLock.unlock()
+    }
     private let videoQueue = DispatchQueue(label: "com.ldq.streamer.video", qos: .userInteractive)
     private let audioQueue = DispatchQueue(label: "com.ldq.streamer.audio", qos: .userInteractive)
 
@@ -273,8 +282,19 @@ final class ScreenCapturer: NSObject, SCStreamOutput, SCStreamDelegate, VideoCap
 
         if let sc {
             let sem = DispatchSemaphore(value: 0)
-            sc.stopCapture { _ in sem.signal() }
-            _ = sem.wait(timeout: .now() + 1.5)
+            sc.stopCapture { error in
+                if let error {
+                    Self.markUncertainCleanup()
+                    fputs("[privacy-cleanup] ScreenCaptureKit stop failed: \(error.localizedDescription); recycle helper after session\n", stderr)
+                    fflush(stderr)
+                }
+                sem.signal()
+            }
+            if sem.wait(timeout: .now() + 1.5) == .timedOut {
+                Self.markUncertainCleanup()
+                fputs("[privacy-cleanup] ScreenCaptureKit stop timed out; recycle helper after session\n", stderr)
+                fflush(stderr)
+            }
         }
     }
 

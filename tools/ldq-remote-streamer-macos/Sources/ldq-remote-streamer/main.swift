@@ -399,7 +399,9 @@ private func runCLI() -> Int32 {
     }
 
     var exitCode: Int32 = 0
+    let serverFinished = ShutdownState()
     let serverThread = Thread {
+        defer { serverFinished.request() }
         _ = pthread_set_qos_class_self_np(QOS_CLASS_USER_INTERACTIVE, 0)
         do {
             let runtime = StreamServerRuntime(
@@ -425,6 +427,16 @@ private func runCLI() -> Int32 {
 
     while !globalShutdown.isRequested() {
         pumpMainEventLoopIteration(timeout: 0.25)
+    }
+    // Teardown closes AppKit curtains synchronously on main. Keep servicing it
+    // after SIGTERM/EOF so the worker can restore displays before process exit.
+    let cleanupDeadline = Date().addingTimeInterval(8)
+    while !serverFinished.isRequested() && Date() < cleanupDeadline {
+        pumpMainEventLoopIteration(timeout: 0.05)
+    }
+    if !serverFinished.isRequested() {
+        fputs("[privacy-cleanup] helper shutdown cleanup exceeded 8s; exiting\n", stderr)
+        fflush(stderr)
     }
     return exitCode
 }

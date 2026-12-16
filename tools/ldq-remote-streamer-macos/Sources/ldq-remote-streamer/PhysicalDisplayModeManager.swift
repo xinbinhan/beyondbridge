@@ -11,7 +11,27 @@ final class PhysicalDisplayModeManager {
     }
     private var originals: [CGDirectDisplayID: Saved] = [:]
     private var originalOrigins: [CGDirectDisplayID: (point: CGPoint, identity: String)] = [:]
-    private var fadeToken: CGDisplayFadeReservationToken?
+    private let privacyFade = PrivacyDisplayFade(
+        acquire: {
+            var token: CGDisplayFadeReservationToken = 0
+            let result = CGAcquireDisplayFadeReservation(15, &token)
+            guard result == .success else {
+                fputs("[privacy-cleanup] fade reservation failed: \(result.rawValue)\n", stderr)
+                return nil
+            }
+            return token
+        },
+        fade: { token, from, to in
+            let result = CGDisplayFade(token, 0, from, to, 0, 0, 0, 1)
+            if result != .success { fputs("[privacy-cleanup] fade \(from)->\(to) failed: \(result.rawValue)\n", stderr) }
+            return result == .success
+        },
+        release: { token in
+            let result = CGReleaseDisplayFadeReservation(token)
+            if result != .success { fputs("[privacy-cleanup] fade release failed: \(result.rawValue)\n", stderr) }
+            return result == .success
+        }
+    )
 
     private func identity(_ id: CGDirectDisplayID) -> String {
         CGDisplayCreateUUIDFromDisplayID(id).map {
@@ -38,13 +58,7 @@ final class PhysicalDisplayModeManager {
     private func beginPrivacyTransition(_ curtain: PrivacyCurtainController?) throws {
         guard let curtain else { return }
         guard curtain.waitForPhysicalCoverage() else { throw error("实体屏隐私遮罩未就绪，取消分辨率调整") }
-        guard fadeToken == nil else { return }
-        var token: CGDisplayFadeReservationToken = 0
-        guard CGAcquireDisplayFadeReservation(15, &token) == .success else {
-            throw error("无法取得隐私屏过渡保护，取消分辨率调整")
-        }
-        fadeToken = token
-        guard CGDisplayFade(token, 0, 0, 1, 0, 0, 0, 1) == .success else {
+        guard privacyFade.begin() else {
             throw error("无法启用隐私屏过渡保护，取消分辨率调整")
         }
     }
@@ -142,7 +156,10 @@ final class PhysicalDisplayModeManager {
     }
 
     func releasePrivacyTransition() {
-        if let token = fadeToken { CGReleaseDisplayFadeReservation(token); fadeToken = nil }
+        if !privacyFade.restore() {
+            fputs("[privacy-cleanup] could not restore normal display blend; will retry at final teardown\n", stderr)
+            fflush(stderr)
+        }
     }
 
     deinit { releasePrivacyTransition() }

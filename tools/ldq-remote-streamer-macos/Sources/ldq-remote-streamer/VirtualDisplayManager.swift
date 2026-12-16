@@ -218,14 +218,16 @@ final class LocalInputAndCursorGuard {
 
 /// Manages solid black shielding windows over physical monitors during macOS Privacy Screen mode.
 final class PrivacyCurtainController {
+    private let lifecycle = PrivacyCurtainLifecycle()
     private var curtainWindows: [NSWindow] = []
     private var virtualDisplayID: CGDirectDisplayID = 0
     private var physicalCapture = false
     private var screenObserver: NSObjectProtocol?
 
     func update(enabled: Bool, virtualDisplayID: CGDirectDisplayID) {
+        guard let generation = lifecycle.request() else { return }
         let applyWork = { [weak self] in
-            guard let self else { return }
+            guard let self, self.lifecycle.isCurrent(generation) else { return }
             self.physicalCapture = false
             self.virtualDisplayID = virtualDisplayID
             if !enabled || virtualDisplayID == 0 {
@@ -244,7 +246,9 @@ final class PrivacyCurtainController {
     }
 
     func updatePhysical(enabled: Bool, excludingDisplayID: CGDirectDisplayID = 0) {
+        guard let generation = lifecycle.request() else { return }
         let work = { [self] in
+            guard lifecycle.isCurrent(generation) else { return }
             if !enabled { closeAllOnMain(); return }
             if physicalCapture && !curtainWindows.isEmpty && virtualDisplayID == excludingDisplayID { return }
             physicalCapture = true
@@ -308,7 +312,8 @@ final class PrivacyCurtainController {
         return false
     }
 
-    func close() {
+    func close(permanently: Bool = false) {
+        lifecycle.invalidate(permanently: permanently)
         let closeWork = { [weak self] in
             self?.closeAllOnMain()
         }
@@ -343,6 +348,7 @@ final class PrivacyCurtainController {
             NotificationCenter.default.removeObserver(obs)
             screenObserver = nil
         }
+        let count = curtainWindows.count
         for win in curtainWindows {
             win.orderOut(nil)
             win.close()
@@ -350,6 +356,11 @@ final class PrivacyCurtainController {
         curtainWindows.removeAll()
         virtualDisplayID = 0
         physicalCapture = false
+        CATransaction.flush()
+        if count > 0 {
+            fputs("[privacy-cleanup] closed \(count) curtain window(s)\n", stderr)
+            fflush(stderr)
+        }
     }
 
     private func rebuildCurtainsOnMain() {
@@ -380,6 +391,7 @@ final class PrivacyCurtainController {
             )
             win.setFrame(screen.frame, display: false)
             win.backgroundColor = .black
+            win.title = "BBRemote Privacy Curtain"
             win.isOpaque = true
             win.hasShadow = false
             win.level = level
@@ -389,6 +401,19 @@ final class PrivacyCurtainController {
             win.orderFrontRegardless()
             curtainWindows.append(win)
         }
+    }
+
+    deinit {
+        lifecycle.invalidate(permanently: true)
+        // Do not capture a deinitializing self in queued main-thread work.
+        let windows = curtainWindows
+        let observer = screenObserver
+        let cleanup = {
+            if let observer { NotificationCenter.default.removeObserver(observer) }
+            for window in windows { window.orderOut(nil); window.close() }
+            CATransaction.flush()
+        }
+        if Thread.isMainThread { cleanup() } else { DispatchQueue.main.async(execute: cleanup) }
     }
 }
 
@@ -916,9 +941,9 @@ final class MacVirtualDisplayManager {
         }
     }
 
-    func deactivate() {
+    func deactivate(permanently: Bool = false) {
         removeTopologyObserver()
-        curtain.close()
+        curtain.close(permanently: permanently)
         inputGuard.stop()
 
         lock.lock()
