@@ -436,6 +436,15 @@ if [ "$WAS_INSTALLED" = "1" ] && [ -x "$TARGET_APP/Contents/MacOS/beyondbridge-s
         if [ -f "$PLIST" ] && [ ! -L "$PLIST" ]; then /bin/rm -f "$PLIST"; fi
       done
     done
+    # Retire the relocated test bundle only after the canonical replacement and
+    # service are working, so Dock cannot reopen the previous migration build.
+    OLD_RELOCATED_APP="/Applications/BB远控.localized/BB远控.app"
+    if [ "$TARGET_APP" = "/Applications/BB远控.app" ] && [ -d "$OLD_RELOCATED_APP" ] && [ ! -L "$OLD_RELOCATED_APP" ] && [ "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$OLD_RELOCATED_APP/Contents/Info.plist" 2>/dev/null)" = "com.beyondbridge.remote.desktop" ]; then
+      ARCHIVE_DIR="/Library/Application Support/beyondbridge/migration-backup"
+      /usr/bin/install -d -o root -g wheel -m 700 "$ARCHIVE_DIR"
+      /bin/mv "$OLD_RELOCATED_APP" "$ARCHIVE_DIR/relocated-app-$(/bin/date +%Y%m%d%H%M%S)-$$.app"
+      /bin/rmdir "/Applications/BB远控.localized" >/dev/null 2>&1 || true
+    fi
     # Only remove the old bundle after its service paths were migrated successfully.
     /bin/rm -rf "/Applications/LDQ远程.app"
   else

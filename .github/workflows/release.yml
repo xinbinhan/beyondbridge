@@ -468,6 +468,7 @@ jobs:
           test -f "$DMG"
           test -f "$PKG"
           test -f "$ZIP"
+          python3 tools/ci/verify-macos-migration-pkg.py "$PKG"
           CHK_DIR="$RUNNER_TEMP/verify-zip"
           rm -rf "$CHK_DIR" && mkdir -p "$CHK_DIR"
           ditto -x -k "$ZIP" "$CHK_DIR"
