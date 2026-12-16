@@ -42,5 +42,5 @@ app/release/
 .env*
 
 # Third-party Windows AMD64 Parsec VDD binaries (fetched on demand by tools/build.ps1)
-tools/ldq-remote-service/assets/vdd/nefconw.exe
-tools/ldq-remote-service/assets/vdd/driver/
+tools/beyondbridge-service/assets/vdd/nefconw.exe
+tools/beyondbridge-service/assets/vdd/driver/

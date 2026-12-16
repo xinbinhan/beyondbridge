@@ -1,0 +1,1220 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>BB远控</title>
+  <script>
+    (function () {
+      try {
+        var mode = localStorage.getItem("beyondbridge_ui_theme") || "dark";
+        var effective = mode === "system"
+          ? (window.matchMedia && window.matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark")
+          : (mode === "light" ? "light" : "dark");
+        document.documentElement.dataset.theme = effective;
+        document.documentElement.dataset.themeMode = mode;
+        document.documentElement.style.colorScheme = effective;
+      } catch (e) {}
+    })();
+  </script>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <div class="shell">
+    <aside class="sidebar">
+      <div class="brand">
+        <img src="icon.png" alt="BB远控" class="brand-icon" />
+        <div class="brand-info">
+          <div class="brand-title-row">
+            <span class="brand-title">BB远控</span>
+          </div>
+          <div class="brand-subtitle">Beyond Bridge</div>
+          <div class="brand-meta-row">
+            <span id="sidebarAppVersion" class="brand-version mono-small">v0.1.0</span>
+            <span id="sidebarModeTag" class="tag">检测中</span>
+          </div>
+          <button id="sidebarUpdatePill" type="button" class="brand-update-pill hidden" title="发现新版本，点击前往设置页更新"></button>
+        </div>
+      </div>
+
+      <nav class="nav">
+        <button class="nav-btn active" data-tab="remote">可控设备 <span id="navRemoteLiveDot" class="dot dot-success hidden"></span></button>
+        <button class="nav-btn" data-tab="devices">本机被控</button>
+        <button id="navFilesBtn" class="nav-btn hidden" data-tab="files">文件传输 <span id="navFilesBadge" class="tag mono hidden"></span></button>
+        <button class="nav-btn" data-tab="advanced">设置</button>
+      </nav>
+
+      <div class="sidebar-footer">
+        <button id="hideToTrayBtn" class="btn btn-ghost btn-full" title="隐藏到系统托盘">隐藏到托盘</button>
+      </div>
+    </aside>
+
+    <main class="content">
+      <!-- TAB 1: Paired Devices & Zero-Config Pairing -->
+      <section id="tab-devices" class="tab-panel">
+        <header class="panel-header">
+          <h1 id="hostTitleHeading">本机设备与配对</h1>
+          <div class="header-actions">
+            <button id="extendHeaderBtn" type="button" class="btn btn-outline extend-hdr-btn">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="4" width="14" height="10" rx="2"></rect><path d="M9 17h4"></path><rect x="12" y="9" width="10" height="11" rx="2" fill="var(--bg)"></rect></svg>
+              <span id="extendHeaderText">无线副屏</span>
+            </button>
+            <button id="refreshBtn" class="btn btn-outline">刷新</button>
+            <button id="startPairingBtn" class="btn btn-primary">+ 添加配对设备</button>
+          </div>
+        </header>
+
+        <div class="card host-status-strip">
+          <div class="host-status-main">
+            <div class="utility-title-row">
+              <span id="svcDot" class="dot dot-warn"></span>
+              <span class="card-title">服务状态</span>
+              <span id="svcStateTag" class="tag">--</span>
+              <span id="metricVddBadge" class="tag">--</span>
+              <span id="metricMacPermBadge" class="tag hidden">--</span>
+            </div>
+          </div>
+          <div class="btn-row">
+            <button id="svcStartBtn" class="btn btn-xs btn-primary">启动服务</button>
+            <button id="svcStopBtn" class="btn btn-xs btn-danger-outline hidden">停止服务</button>
+            <button id="restartHostBtn" class="btn btn-xs btn-outline">重载服务</button>
+          </div>
+        </div>
+
+        <!-- Ephemeral Pairing Panel (collapsed unless pairing is active) -->
+        <div id="pairingCard" class="card pairing-card hidden">
+          <div class="pairing-head">
+            <div>
+              <div class="utility-title-row">
+                <span id="pairingStatusDot" class="dot dot-success"></span>
+                <span class="card-title">等待移动端配对</span>
+                <span id="pairingCountdownTag" class="tag tag-success mono">03:00</span>
+                <span id="pairingAttemptsTag" class="tag">剩余 5/5 次机会</span>
+              </div>
+              <p id="pairingHintText" class="subtitle">打开「BB远控」→ 点击「配对电脑」，扫一扫下方二维码或输入配对码</p>
+            </div>
+            <div class="btn-row">
+              <button id="refreshPairingBtn" class="btn btn-xs btn-outline">换一组</button>
+              <button id="cancelPairingBtn" class="btn btn-xs btn-ghost">取消</button>
+            </div>
+          </div>
+
+          <div id="pairingBody" class="pairing-body">
+            <div class="qr-column">
+              <button id="pairingQrBtn" type="button" class="qr-frame" title="点击放大二维码">
+                <img id="pairingQrImg" alt="BB远控配对二维码" class="qr-img" />
+              </button>
+              <button id="zoomQrBtn" type="button" class="btn btn-xs btn-ghost qr-zoom-btn">点击放大二维码</button>
+            </div>
+            <div class="pin-panel">
+              <div class="pin-label">配对码</div>
+              <div class="pin-code-row">
+                <div id="pairingPinDisplay" class="pin-digits mono">----- -----</div>
+                <button id="copyPinBtn" class="btn btn-xs btn-outline">复制</button>
+              </div>
+              <div id="pairingFeedbackText" class="muted">配对完成后将自动把房间、强随机密钥与双向证书同步至移动设备，当前码自动作废。</div>
+            </div>
+          </div>
+
+          <div id="pairingSuccessBanner" class="pairing-success hidden">
+            <span class="dot dot-success"></span>
+            <span id="pairingSuccessText">✅ 配对成功</span>
+          </div>
+        </div>
+
+        <!-- Paired Devices List -->
+        <div class="card form-section clients-card">
+          <div class="log-header">
+            <div class="utility-title-row">
+              <span class="section-label">已配对设备 (<span id="clientCount">0</span>)</span>
+            </div>
+          </div>
+          <div id="clientList" class="client-list"></div>
+        </div>
+      </section>
+
+      <!-- TAB 2: Remote Client Control (Control other hosts via P2P/Relay RDP or DirectStream) -->
+      <section id="tab-remote" class="tab-panel active">
+        <header class="panel-header">
+          <h1>可控设备</h1>
+          <div class="header-actions">
+            <button id="refreshRemoteStatusBtn" type="button" class="btn btn-outline">刷新</button>
+            <button id="openPairRemoteBtn" class="btn btn-primary">+ 配对新电脑</button>
+          </div>
+        </header>
+
+        <div id="activeRemoteCard" class="card active-remote-card hidden">
+          <div class="utility-head">
+            <div class="utility-title-row">
+              <span class="dot dot-success"></span>
+              <span id="activeRemoteTitle" class="card-title">已连接远端电脑</span>
+              <span id="activeRemoteModeTag" class="tag tag-success">--</span>
+              <span id="activeRemoteRttInline" class="tag mono">--</span>
+            </div>
+            <div class="btn-row">
+              <button id="toggleRemoteDetailsBtn" type="button" class="btn btn-xs btn-ghost">网络详情 ▾</button>
+              <button id="reopenRdpBtn" class="btn btn-xs btn-outline">重开窗口</button>
+              <button id="disconnectRemoteBtn" class="btn btn-xs btn-danger-outline">断开</button>
+            </div>
+          </div>
+
+          <div id="activeRemoteNotice" class="inline-banner hidden"></div>
+
+          <div id="activeRemoteDetails" class="remote-details hidden">
+            <div class="remote-details-meta">
+              <span class="muted">目标节点</span>
+              <span id="activeRemoteEndpointTag" class="tag mono">--</span>
+            </div>
+            <div class="remote-metrics-row">
+              <div class="remote-metric-cell">
+                <div class="remote-metric-label">网络延迟</div>
+                <div id="activeRemoteRtt" class="remote-metric-val">--</div>
+              </div>
+              <div class="remote-metric-cell">
+                <div class="remote-metric-label">抖动丢包</div>
+                <div id="activeRemoteQuality" class="remote-metric-val">--</div>
+              </div>
+              <div class="remote-metric-cell">
+                <div class="remote-metric-label">本地端口</div>
+                <div id="activeRemoteLocalPort" class="remote-metric-val mono">--</div>
+              </div>
+              <div class="remote-metric-cell">
+                <div class="remote-metric-label">累计流量</div>
+                <div id="activeRemoteTraffic" class="remote-metric-val">--</div>
+              </div>
+            </div>
+
+            <div id="activeRemoteRoutesWrap" class="hidden">
+              <div class="utility-head" style="margin-bottom: 6px;">
+                <span class="section-label">线路质量监测</span>
+                <span id="activeRemoteRouteCount" class="muted">--</span>
+              </div>
+              <div id="activeRemoteRouteList" class="route-list"></div>
+            </div>
+          </div>
+        </div>
+
+        <div class="card form-section clients-card">
+          <div id="remoteHostList" class="client-list"></div>
+        </div>
+      </section>
+
+      <!-- TAB 3: Global Relay Pool, Host Service Config, More Settings & Logs -->
+      <section id="tab-advanced" class="tab-panel">
+        <header class="panel-header">
+          <h1>设置</h1>
+          <div class="header-actions">
+            <div id="dirtyBadge" class="tag hidden">有未保存修改</div>
+            <button id="openLogFolderBtn" class="btn btn-outline">打开日志目录</button>
+          </div>
+        </header>
+
+        <div class="settings-scroll">
+          <div class="card form-section">
+            <div class="utility-head">
+              <div>
+                <div class="section-label">外观与主题</div>
+                <div class="switch-sub">切换应用的浅色 / 深色界面，或自动跟随系统深浅色模式</div>
+              </div>
+              <div id="uiThemeSegmented" class="theme-segmented" role="radiogroup" aria-label="外观与主题">
+                <button type="button" class="theme-seg-btn" data-theme-mode="light" role="radio" aria-checked="false">浅色</button>
+                <button type="button" class="theme-seg-btn active" data-theme-mode="dark" role="radio" aria-checked="true">深色</button>
+                <button type="button" class="theme-seg-btn" data-theme-mode="system" role="radio" aria-checked="false">跟随系统</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="card form-section">
+            <div class="relay-list-block">
+              <div class="utility-head relay-head-wrap">
+                <div>
+                  <div class="switch-title">中转服务器列表</div>
+                  <div class="switch-sub">统一配置中转服务器信息；可在本机被控、设备编辑与配对码配对中勾选使用</div>
+                </div>
+                <div class="relay-head-actions">
+                  <button id="poolSyncFreeP2PBtn" type="button" class="btn btn-xs btn-outline">同步公共免费P2P节点</button>
+                  <button id="poolAddBtn" type="button" class="btn btn-xs btn-outline relay-add-btn" title="添加中转节点" aria-label="添加中转节点">+</button>
+                </div>
+              </div>
+              <div id="relayPoolList" class="relay-list"></div>
+            </div>
+          </div>
+
+          <div class="card form-section">
+            <div class="section-label">本机被控配置</div>
+            <div class="utility-head">
+              <div>
+                <div class="switch-title">本机证书指纹 <span id="hostShortFp" class="tag mono">--</span></div>
+                <div class="switch-sub">扫码时自动写入移动设备锁定，防中间人劫持</div>
+              </div>
+              <button id="copyHostFpBtn" class="btn btn-xs btn-outline">复制完整指纹</button>
+            </div>
+            <div class="divider"></div>
+            <div class="relay-list-block">
+              <div class="utility-head">
+                <div>
+                  <div class="switch-title">本机挂载的中转节点</div>
+                  <div class="switch-sub">其他设备可通过以下中转节点找到本机</div>
+                </div>
+              </div>
+              <div id="hostRelayChips" class="relay-chip-grid"></div>
+            </div>
+            <div class="divider"></div>
+            <div class="form-row two-col">
+              <label class="field">
+                <span>房间标识</span>
+                <input id="cfgRoom" type="text" placeholder="留空自动生成：主机名-指纹前缀" />
+              </label>
+              <label class="field">
+                <span>房间密钥</span>
+                <div class="input-with-btn">
+                  <input id="cfgToken" type="password" placeholder="自动配对同步，建议 16 位以上" />
+                  <button id="toggleTokenBtn" type="button" class="btn btn-xs btn-outline">显示</button>
+                  <button id="genTokenBtn" type="button" class="btn btn-xs btn-outline">随机</button>
+                </div>
+              </label>
+            </div>
+          </div>
+
+          <div class="card form-section">
+            <div class="section-label">网卡绑定与本地目标端口</div>
+            <div class="form-row two-col">
+              <label class="field">
+                <span>出口网卡</span>
+                <select id="cfgBindIP"></select>
+              </label>
+              <label class="field">
+                <span>配置目录</span>
+                <input id="cfgStateDir" type="text" readonly class="readonly-input mono-small" />
+              </label>
+            </div>
+            <div class="form-row two-col">
+              <label id="hostLocalRdpPortField" class="field">
+                <span>本地 RDP 服务端口</span>
+                <input id="cfgTargetAddr" type="text" placeholder="127.0.0.1:3389" />
+              </label>
+              <label class="field">
+                <span>本机串流服务端口</span>
+                <input id="cfgStreamTargetAddr" type="text" placeholder="127.0.0.1:34890" />
+              </label>
+            </div>
+          </div>
+
+          <div class="card form-section">
+            <div class="section-label">更多设置</div>
+            <label class="switch-row">
+              <div>
+                <div class="switch-title">控制台开机自启</div>
+                <div id="autostartSubLabel" class="switch-sub">开机登录后自动在后台托盘运行（不弹出主窗口）</div>
+              </div>
+              <input id="autostartToggle" type="checkbox" />
+              <span class="slider-pill"></span>
+            </label>
+            <label id="serviceAutostartRow" class="switch-row">
+              <div>
+                <div class="switch-title">后台被控服务开机自启</div>
+                <div id="serviceAutostartSubLabel" class="switch-sub">开机登录后自动在后台启动被控端服务（无需打开控制台）</div>
+              </div>
+              <input id="serviceAutostartToggle" type="checkbox" />
+              <span class="slider-pill"></span>
+            </label>
+            <label class="switch-row">
+              <div>
+                <div class="switch-title">开机延迟启动后台服务</div>
+                <div class="switch-sub">等待系统网络栈与 Wi-Fi 完全就绪后再上线注册</div>
+              </div>
+              <input id="cfgDelayedAutoStart" type="checkbox" />
+              <span class="slider-pill"></span>
+            </label>
+
+            <div id="hostVddDivider" class="divider"></div>
+            <div id="hostVddRow" class="inline-action-row">
+              <div>
+                <div class="switch-title">虚拟显示器驱动 (VDD)</div>
+                <div id="vddSettingsDetail" class="switch-sub">检测中...</div>
+              </div>
+              <button id="installVddBtn" class="btn btn-outline">安装 / 修复驱动</button>
+            </div>
+            <div id="hostMacPermDivider" class="divider hidden"></div>
+            <div id="hostMacPermRow" class="inline-action-row hidden">
+              <div>
+                <div class="switch-title">macOS 隐私与远控权限</div>
+                <div id="macPermSettingsDetail" class="switch-sub">检测中...</div>
+              </div>
+              <div class="btn-row">
+                <button id="upgradeMacDaemonBtn" type="button" class="btn btn-primary hidden">启用未登录可控 (系统服务)</button>
+                <button id="reqMacScreenBtn" type="button" class="btn btn-outline">屏幕录制</button>
+                <button id="reqMacAccessBtn" type="button" class="btn btn-outline">辅助功能</button>
+              </div>
+            </div>
+            <div class="divider"></div>
+            <div class="section-label">手动粘贴指纹添加白名单</div>
+            <div class="add-client-row">
+              <input id="newClientFpInput" type="text" class="mono-small" placeholder="仅手动备用：粘贴移动设备 64 位 SHA-256 指纹" />
+              <button id="addClientBtn" class="btn btn-outline">手动添加</button>
+            </div>
+          </div>
+
+          <div id="updateSettingsCard" class="card form-section">
+            <div class="utility-head">
+              <div>
+                <div class="section-label">BB远控 · Beyond Bridge</div>
+                <div class="switch-sub">跨越距离的连接</div>
+                <div id="updateMetaLine" class="switch-sub">当前版本 v0.1.0</div>
+              </div>
+              <span id="updateStatusTag" class="tag">待检查</span>
+            </div>
+            <div id="updateStatusDesc" class="muted">已内置公共加速线路并自动切换，点击即可检查更新</div>
+            <div id="updateNotesBox" class="update-notes-box hidden"></div>
+            <div id="updateProgressWrap" class="update-progress-wrap hidden">
+              <div class="update-progress-track">
+                <div id="updateProgressBar" class="update-progress-bar"></div>
+              </div>
+              <span id="updateProgressText" class="mono-small muted">0%</span>
+            </div>
+            <div class="update-actions-row">
+              <div class="btn-row">
+                <button id="checkUpdateBtn" type="button" class="btn btn-outline">检查更新</button>
+                <button id="installUpdateBtn" type="button" class="btn btn-primary hidden">立即更新并重启</button>
+                <button id="openReleasePageBtn" type="button" class="btn btn-ghost">发布页</button>
+              </div>
+              <button id="toggleUpdateMirrorBtn" type="button" class="btn btn-xs btn-ghost">自定义源</button>
+            </div>
+            <div id="updateAdvancedBox" class="update-advanced-box hidden">
+              <div class="switch-sub">默认自动轮询多条免费公共加速源并回退直连，普通用户无需修改；如需自定义代理前缀可在此填写。</div>
+              <div class="add-client-row">
+                <input id="updateMirrorInput" type="text" class="mono-small" placeholder="留空自动选择加速源；例如 https://ghfast.top/" />
+                <button id="saveUpdateMirrorBtn" type="button" class="btn btn-xs btn-outline">应用</button>
+                <button id="resetUpdateMirrorBtn" type="button" class="btn btn-xs btn-ghost">恢复自动</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="card log-card advanced-log-card">
+            <div class="log-header">
+              <div class="utility-title-row">
+                <span class="section-label">服务运行日志</span>
+                <span id="logPathLabel" class="muted mono-small"></span>
+              </div>
+            </div>
+            <pre id="logOutput" class="log-box">正在读取日志...</pre>
+          </div>
+        </div>
+
+        <footer class="settings-footer">
+          <span id="settingsHint" class="muted">修改将在当前后台服务热生效</span>
+          <div class="btn-row">
+            <button id="resetCfgBtn" class="btn btn-outline">放弃修改</button>
+            <button id="applyCfgBtn" class="btn btn-primary">保存并应用到服务</button>
+          </div>
+        </footer>
+      </section>
+
+      <!-- TAB 4: Bidirectional Full-Disk File Transfer -->
+      <section id="tab-files" class="tab-panel file-tab-panel">
+        <header class="panel-header file-panel-header">
+          <div class="utility-title-row file-title-block">
+            <h1>文件传输</h1>
+          </div>
+          <div class="header-actions file-header-actions">
+            <select id="filePeerSelect" class="file-toolbar-select file-peer-select" title="选择通信对端设备"></select>
+            <select id="fileConflictSelect" class="file-toolbar-select" title="同名文件处理策略">
+              <option value="rename">同名自动重命名</option>
+              <option value="overwrite">覆盖同名文件</option>
+              <option value="skip">跳过同名文件</option>
+            </select>
+            <label class="file-chk-inline" title="显示隐藏与系统文件">
+              <input id="fileShowHiddenCheck" type="checkbox" />
+              <span>隐藏文件</span>
+            </label>
+            <button id="fileRefreshAllBtn" type="button" class="btn btn-outline file-refresh-btn">刷新</button>
+          </div>
+        </header>
+
+        <div id="fileStatusBanner" class="inline-banner warn hidden"></div>
+
+        <div class="file-dual-pane">
+          <!-- Left Pane: Local Machine -->
+          <div class="card file-pane-card" data-pane="local">
+            <div class="file-pane-head">
+              <div class="utility-title-row">
+                <span class="card-title">本机</span>
+                <span id="fileLocalOsTag" class="tag">Windows</span>
+              </div>
+              <div class="btn-row">
+                <button id="fileLocalMkdirBtn" type="button" class="btn btn-xs btn-outline">新建</button>
+                <button id="fileLocalRenameBtn" type="button" class="btn btn-xs btn-outline" disabled>重命名</button>
+                <button id="fileLocalDeleteBtn" type="button" class="btn btn-xs btn-danger-outline" disabled>删除</button>
+                <button id="fileUploadBtn" type="button" class="btn btn-xs btn-primary" disabled><span>上传</span><svg class="file-btn-svg" viewBox="0 0 1024 1024" aria-hidden="true"><path fill="currentColor" d="M47.104 453.632q0-43.008 20.992-57.856t66.048-14.848q20.48 0 64.512 0.512t93.696 0.512 96.768 0.512 74.752 0.512q38.912 1.024 61.44-6.656t22.528-35.328q0-20.48 1.536-48.64t1.536-48.64q1.024-35.84 20.48-45.568t49.152 14.848q30.72 24.576 71.68 58.368t84.992 69.12 86.016 69.632 74.752 59.904q29.696 24.576 30.208 46.592t-28.16 45.568q-29.696 24.576-70.144 56.32t-83.968 65.536-85.504 67.072-74.752 58.88q-35.84 28.672-58.88 21.504t-22.016-44.032l0-24.576 0-29.696q0-15.36-0.512-30.208t-0.512-27.136q0-25.6-15.36-32.256t-41.984-6.656q-29.696 0-77.824-0.512t-100.352-0.512-101.376-0.512-79.872-0.512q-13.312 0-27.648-2.56t-26.112-9.728-18.944-20.992-7.168-37.376q0-27.648-0.512-53.248t0.512-57.344z"></path></svg></button>
+              </div>
+            </div>
+            <div id="fileLocalRoots" class="file-roots-strip"></div>
+            <div class="file-nav-bar">
+              <button id="fileLocalUpBtn" type="button" class="btn btn-xs btn-outline" title="返回上级目录"><svg class="file-btn-svg file-btn-svg-up" viewBox="0 0 1024 1024" aria-hidden="true"><path fill="currentColor" d="M575.936 895.936c-70.656 0-128-57.344-128-128L447.936 512l320 0L383.936 0.064 0 512l320 0 0 255.936c0 141.376 114.624 256 256 256l448 0 0-128L575.936 895.936 575.936 895.936zM575.936 895.936"></path></svg><span>上级</span></button>
+              <div id="fileLocalBreadcrumb" class="file-breadcrumb mono-small">此电脑</div>
+              <input id="fileLocalSearch" type="search" class="file-search-input" placeholder="筛选..." />
+            </div>
+            <div id="fileLocalDropZone" class="file-list-wrap" data-side="local">
+              <div class="file-list-cols">
+                <label class="file-col-chk"><input id="fileLocalSelectAll" type="checkbox" /></label>
+                <span class="file-col-name">名称</span>
+                <span class="file-col-size">大小</span>
+                <span class="file-col-time">修改时间</span>
+              </div>
+              <div id="fileLocalList" class="file-entry-rows"></div>
+              <div class="file-drop-hint-overlay">松手下载到本机当前目录</div>
+            </div>
+          </div>
+
+          <!-- Right Pane: Remote Peer -->
+          <div class="card file-pane-card" data-pane="remote">
+            <div class="file-pane-head">
+              <div class="utility-title-row">
+                <span id="fileRemoteTitle" class="card-title">对端设备</span>
+                <span id="fileRemoteRoleTag" class="tag tag-success">远控对端</span>
+              </div>
+              <div class="btn-row">
+                <button id="fileDownloadBtn" type="button" class="btn btn-xs btn-primary" disabled><svg class="file-btn-svg" viewBox="0 0 1024 1024" aria-hidden="true"><path fill="currentColor" d="M966.656 567.296q0 43.008-20.48 58.368t-65.536 15.36l-64.512 0q-44.032 0-93.696 0.512t-96.768 0.512l-74.752 0q-38.912 0-61.952 7.68t-22.016 35.328q0 20.48-1.024 48.64t-1.024 49.664q0 35.84-19.456 45.568t-50.176-13.824q-30.72-24.576-72.704-57.856t-85.504-68.096-86.016-68.608-75.264-59.392q-30.72-24.576-31.232-46.592t28.16-45.568q28.672-24.576 68.608-56.832t82.944-66.56 84.48-68.096 74.24-60.416q35.84-28.672 58.88-22.016t23.04 43.52l0 25.6q0 14.336 0.512 29.696t1.024 30.208 0.512 26.112q1.024 25.6 16.384 32.256t41.984 6.656q29.696 0 77.824-0.512t100.352-0.512 101.376-0.512 79.872-0.512q13.312 0 27.648 2.048t26.112 9.728 19.456 21.504 7.68 36.352q0 27.648 0.512 53.248t0.512 57.344z"></path></svg><span>下载</span></button>
+                <button id="fileRemoteMkdirBtn" type="button" class="btn btn-xs btn-outline">新建</button>
+                <button id="fileRemoteRenameBtn" type="button" class="btn btn-xs btn-outline" disabled>重命名</button>
+                <button id="fileRemoteDeleteBtn" type="button" class="btn btn-xs btn-danger-outline" disabled>删除</button>
+              </div>
+            </div>
+            <div id="fileRemoteRoots" class="file-roots-strip"></div>
+            <div class="file-nav-bar">
+              <button id="fileRemoteUpBtn" type="button" class="btn btn-xs btn-outline" title="返回上级目录"><svg class="file-btn-svg file-btn-svg-up" viewBox="0 0 1024 1024" aria-hidden="true"><path fill="currentColor" d="M575.936 895.936c-70.656 0-128-57.344-128-128L447.936 512l320 0L383.936 0.064 0 512l320 0 0 255.936c0 141.376 114.624 256 256 256l448 0 0-128L575.936 895.936 575.936 895.936zM575.936 895.936"></path></svg><span>上级</span></button>
+              <div id="fileRemoteBreadcrumb" class="file-breadcrumb mono-small">加载中...</div>
+              <input id="fileRemoteSearch" type="search" class="file-search-input" placeholder="筛选..." />
+            </div>
+            <div id="fileRemoteDropZone" class="file-list-wrap wails-drop-zone" data-side="remote">
+              <div class="file-list-cols">
+                <label class="file-col-chk"><input id="fileRemoteSelectAll" type="checkbox" /></label>
+                <span class="file-col-name">名称</span>
+                <span class="file-col-size">大小</span>
+                <span class="file-col-time">修改时间</span>
+              </div>
+              <div id="fileRemoteList" class="file-entry-rows"></div>
+              <div class="file-drop-hint-overlay">松手上传到对端当前目录（支持拖入本机文件）</div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Bottom Transfer Queue Dock -->
+        <div id="fileTransferDock" class="card file-transfer-dock">
+          <div class="file-dock-head">
+            <div class="utility-title-row">
+              <span class="section-label">传输队列</span>
+              <span id="fileQueueSummary" class="tag">暂无任务</span>
+              <span id="fileQueueSpeed" class="muted mono-small"></span>
+            </div>
+            <div class="btn-row">
+              <button id="fileClearTransfersBtn" type="button" class="btn btn-xs btn-ghost">清空已完成</button>
+              <button id="fileToggleQueueBtn" type="button" class="btn btn-xs btn-outline">展开</button>
+            </div>
+          </div>
+          <div id="fileTransferList" class="file-transfer-list hidden"></div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <!-- File Action Prompt Modal (Mkdir / Rename / Delete Confirm) -->
+  <div id="filePromptModal" class="modal-backdrop hidden">
+    <div class="card modal-card">
+      <div id="filePromptTitle" class="card-title">操作确认</div>
+      <p id="filePromptDesc" class="muted"></p>
+      <label id="filePromptField" class="field">
+        <span id="filePromptLabel">名称</span>
+        <input id="filePromptInput" type="text" maxlength="160" />
+      </label>
+      <div class="inline-end btn-row">
+        <button id="filePromptCancelBtn" type="button" class="btn btn-outline">取消</button>
+        <button id="filePromptConfirmBtn" type="button" class="btn btn-primary">确定</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Clean Rename & Device Type Modal -->
+  <div id="renameModal" class="modal-backdrop hidden">
+    <div class="card modal-card">
+      <div class="card-title">编辑已配对设备</div>
+      <p id="renameModalSub" class="muted mono-small"></p>
+      <label class="field">
+        <span>设备名称</span>
+        <input id="renameModalInput" type="text" maxlength="48" placeholder="例如：小米平板 7 / 主力手机 / 办公电脑" />
+      </label>
+      <div class="field">
+        <span>设备图标类型</span>
+        <div id="renameDeviceTypeChips" class="chip-group">
+          <button type="button" class="chip selected" data-type="">自动识别</button>
+          <button type="button" class="chip" data-type="pc">电脑</button>
+          <button type="button" class="chip" data-type="tablet">平板</button>
+          <button type="button" class="chip" data-type="mobile">手机</button>
+        </div>
+      </div>
+      <div class="inline-end btn-row">
+        <button id="renameCancelBtn" class="btn btn-outline">取消</button>
+        <button id="renameConfirmBtn" class="btn btn-primary">保存</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Clean QR Zoom Modal -->
+  <div id="qrZoomModal" class="modal-backdrop hidden">
+    <div class="card modal-card qr-zoom-modal">
+      <div class="utility-title-row qr-zoom-header">
+        <span class="card-title">扫码配对</span>
+        <button id="qrZoomCloseBtn" type="button" class="btn btn-xs btn-outline">关闭</button>
+      </div>
+      <div class="qr-zoom-box">
+        <img id="pairingQrZoomImg" alt="放大配对二维码" class="qr-img" />
+      </div>
+      <div class="qr-zoom-foot">
+        <span class="muted">配对码：<strong id="qrZoomPin" class="mono">----- -----</strong></span>
+      </div>
+    </div>
+  </div>
+
+  <!-- Pair Other Host Modal (Android PairHostDialog style) -->
+  <div id="pairRemoteModal" class="modal-backdrop hidden">
+    <div class="card modal-card modal-card-pair">
+      <div class="modal-header">
+        <div>
+          <div class="card-title">配对其他远程电脑</div>
+          <p class="subtitle">在被控端「BB远控 → 本机被控」点击「添加配对设备」查看配对码</p>
+        </div>
+        <button id="pairRemoteCloseBtn" type="button" class="btn btn-xs btn-ghost">关闭</button>
+      </div>
+
+      <div class="modal-scroll">
+        <div id="pairModeChips" class="chip-group">
+          <button type="button" class="chip selected" data-mode="pin">输入配对码</button>
+          <button type="button" class="chip" data-mode="qr">二维码链接 / URI</button>
+        </div>
+
+        <label class="field">
+          <span>本机名称</span>
+          <input id="pairDeviceNameInput" type="text" maxlength="48" placeholder="例如：我的笔记本" />
+        </label>
+
+        <div id="pairPinSection" class="form-section" style="padding:0; gap:10px;">
+          <label class="field">
+            <span>配对码</span>
+            <input id="pairPinInput" type="text" maxlength="16" class="pin-input" placeholder="例如 K7M3P-9WQ2R" autocomplete="off" spellcheck="false" />
+            <span class="muted">同局域网自动发现；跨网配对将向以下勾选的中转节点发起查询</span>
+          </label>
+          <div class="relay-list-block">
+            <div class="utility-head">
+              <div>
+                <div class="switch-title">选择跨网配对中转节点</div>
+              </div>
+              <button id="pairGoSettingsBtn" type="button" class="btn btn-xs btn-ghost">管理中转节点</button>
+            </div>
+            <div id="pairRelayChips" class="relay-chip-grid"></div>
+          </div>
+          <div class="inline-action-row">
+            <button id="pairToggleServerBtn" type="button" class="btn btn-xs btn-ghost">临时补充其他中转地址</button>
+            <span id="pairServerSummaryHint" class="muted mono-small">已选全局节点</span>
+          </div>
+          <div id="pairServerRow" class="form-row two-col hidden">
+            <label class="field">
+              <span>临时中转地址</span>
+              <input id="pairServerInput" type="text" placeholder="relay.example.com:34880" />
+            </label>
+            <label class="field">
+              <span>默认端口</span>
+              <input id="pairPortInput" type="text" value="34880" />
+            </label>
+          </div>
+        </div>
+
+        <div id="pairQrSection" class="form-section hidden" style="padding:0; gap:10px;">
+          <label class="field">
+            <span>粘贴配对二维码内容（beyondbridge://pair?...）</span>
+            <textarea id="pairQrInput" class="mono-input" placeholder="粘贴 beyondbridge://pair?... 链接"></textarea>
+          </label>
+        </div>
+
+        <div id="pairRemoteStatusBanner" class="inline-banner hidden">正在进行 P2P 打洞穿透并协商双向加密配对...</div>
+        <div id="pairRemoteErrorBanner" class="inline-banner error hidden"></div>
+      </div>
+
+      <div class="settings-footer" style="padding-top:10px;">
+        <button id="pairRemoteOpenManualBtn" type="button" class="btn btn-ghost">改用手动配置</button>
+        <div class="btn-row">
+          <button id="pairRemoteCancelBtn" type="button" class="btn btn-outline">取消</button>
+          <button id="pairRemoteSubmitBtn" type="button" class="btn btn-primary">开始配对</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Device Detail Card Modal (Android DeviceDetailDialog style) -->
+  <div id="deviceDetailModal" class="modal-backdrop hidden">
+    <div class="device-detail-modal-card" role="dialog" aria-modal="true" aria-labelledby="ddName">
+      <div id="ddHeroTrigger" class="dd-hero" role="button" tabindex="0">
+        <img id="ddHeroImg" class="dd-hero-img" alt="设备桌面预览" />
+        <div class="dd-hero-grad-top"></div>
+        <div class="dd-hero-grad-bottom"></div>
+        <div class="dd-hero-top">
+          <span id="ddOsBadge" class="dd-os-badge" aria-hidden="true"></span>
+          <span id="ddName" class="dd-hero-name">远程主机</span>
+          <span id="ddStatusPill" class="dd-hero-status"></span>
+        </div>
+        <div class="dd-hero-bottom">
+          <span id="ddConnectPill" class="dd-hero-connect-pill">
+            <span id="ddConnectText">进入桌面</span>
+            <svg class="dd-hero-connect-chevron" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="9 18 15 12 9 6"></polyline></svg>
+          </span>
+        </div>
+      </div>
+
+      <div class="dd-body">
+        <div id="ddControlledPanel" class="controlled-card hidden">
+          <div class="controlled-card-head">
+            <div class="controlled-title-wrap">
+              <span class="controlled-icon" aria-hidden="true">
+                <svg viewBox="0 0 1024 1024" width="16" height="16" fill="currentColor">
+                  <path d="M704 512a128 128 0 0 1 128 128v128a128 128 0 0 1-128 128H320a128 128 0 0 1-128-128v-128a128 128 0 0 1 128-128h384z m-336 128a48 48 0 1 0 0 96 48 48 0 0 0 0-96zM512 313.6c61.632 0 119.552 24.32 162.368 66.944a38.4 38.4 0 1 1-54.08 54.528A152.96 152.96 0 0 0 512 390.4a152.96 152.96 0 0 0-108.928 45.312 38.4 38.4 0 1 1-54.528-54.08A229.76 229.76 0 0 1 512 313.6z m0-192c113.28 0 219.52 44.8 298.24 123.264a38.4 38.4 0 1 1-54.272 54.4A344.32 344.32 0 0 0 512 198.4a344.32 344.32 0 0 0-244.8 101.632 38.4 38.4 0 1 1-54.4-54.208A421.12 421.12 0 0 1 512 121.6z"/>
+                </svg>
+              </span>
+              <span class="controlled-title">被控中</span>
+            </div>
+            <button id="ddKickAllBtn" type="button" class="btn btn-xs btn-outline controlled-kick-all-btn">断开全部</button>
+          </div>
+          <button id="ddControlledToggle" type="button" class="controlled-summary-row">
+            <span id="ddControlledSummary">当前有 1 台设备正在控制此电脑</span>
+            <span id="ddControlledArrow" class="controlled-arrow" aria-hidden="true">
+              <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"></polyline></svg>
+            </span>
+          </button>
+          <div id="ddControlledList" class="controlled-list"></div>
+        </div>
+
+        <div class="dd-summary-card">
+          <div class="dd-summary-row">
+            <span id="ddResLabel" class="dd-summary-label">目标分辨率</span>
+            <span id="ddResValue" class="dd-summary-value">跟随本机显示器</span>
+          </div>
+          <div class="dd-summary-row">
+            <span class="dd-summary-label">连接方式</span>
+            <span id="ddConnValue" class="dd-summary-value">RDP · P2P</span>
+          </div>
+        </div>
+
+        <div id="ddTilesRow" class="dd-tiles-row">
+          <button type="button" class="dd-tile" data-tile="DISPLAY">
+            <span class="dd-tile-icon" aria-hidden="true">
+              <svg viewBox="0 0 1024 1024" width="22" height="22" fill="currentColor">
+                <g transform="translate(512 512) scale(0.92) translate(-512 -512)">
+                  <path d="M957.2 96.6H66.8C30 96.6 0 126.6 0 163.4v534.3c0 36.8 30 66.8 66.8 66.8h311.7v118.4H178.1c-12.2 0-22.3 10-22.3 22.3s10 22.3 22.3 22.3h667.8c12.2 0 22.3-10 22.3-22.3s-10-22.3-22.3-22.3H645.6V764.4h311.7c36.8 0 66.8-30 66.8-66.8V163.4c-0.1-36.8-30.1-66.8-66.9-66.8zM44.5 163.4c0-12.3 10-22.3 22.3-22.3h890.4c12.3 0 22.3 10 22.3 22.3v423h-935v-423zM601 882.9H423V764.4h178v118.5z m378.5-185.2c0 12.3-10 22.3-22.3 22.3H66.8c-12.3 0-22.3-10-22.3-22.3v-66.8h935v66.8z"/>
+                  <path d="M489.7 675.4a22.3 22.3 0 1 0 44.6 0 22.3 22.3 0 1 0 -44.6 0Z"/>
+                </g>
+              </svg>
+            </span>
+            <span class="dd-tile-label">显示画质</span>
+          </button>
+
+          <button type="button" class="dd-tile" data-tile="INPUT">
+            <span class="dd-tile-icon" aria-hidden="true">
+              <svg viewBox="0 0 1024 1024" width="22" height="22" fill="currentColor">
+                <path d="M908.8 442.24a102.4 102.4 0 0 0-99.2 78.72H640L628.48 512a179.84 179.84 0 0 1-16-12.8 320 320 0 0 1-23.68-26.24l-8.32-10.24a378.24 378.24 0 0 0-64-64 174.72 174.72 0 0 0-109.44-34.56h-7.04v-24.32a23.68 23.68 0 0 0-23.68-23.68H270.72a23.68 23.68 0 0 0-23.68 23.68v100.48a23.68 23.68 0 0 0 23.68 23.68h106.24a23.68 23.68 0 0 0 23.68-23.68v-26.88h8.32a128 128 0 0 1 80.64 24.96 340.48 340.48 0 0 1 54.4 56.96l8.32 10.24 14.08 15.36h-358.4v-41.6a23.68 23.68 0 0 0-33.92-21.12l-128 64a23.68 23.68 0 0 0 0 42.24l128 64a23.68 23.68 0 0 0 33.92-21.12v-39.04h468.48l-6.4 7.04c-5.12 5.76-10.24 11.52-15.36 17.92l-8.32 10.88c-6.4 8.32-12.8 16.64-20.48 24.32a165.76 165.76 0 0 1-28.16 23.68 128 128 0 0 1-70.4 22.4h-52.48a77.44 77.44 0 1 0 0 47.36h52.48a175.36 175.36 0 0 0 96-30.72 212.48 212.48 0 0 0 36.48-30.72c8.32-8.96 16-17.92 23.04-27.52l8.32-10.24a231.68 231.68 0 0 1 12.8-17.92 128 128 0 0 1 18.56-17.28 119.04 119.04 0 0 1 60.16-19.2h23.68a102.4 102.4 0 1 0 99.2-128z"/>
+              </svg>
+            </span>
+            <span class="dd-tile-label">键鼠触控</span>
+          </button>
+
+          <button type="button" class="dd-tile" data-tile="SECURITY">
+            <span class="dd-tile-icon" aria-hidden="true">
+              <svg viewBox="0 0 1024 1024" width="22" height="22" fill="currentColor">
+                <g transform="translate(512 512) scale(0.94) translate(-512 -512)">
+                  <path d="M921.6 76.8L518.4 0h-12.8L102.4 76.8c-19.2 0-32 19.2-32 38.4v473.6c0 76.8 25.6 147.2 70.4 204.8 38.4 51.2 83.2 96 147.2 134.4 102.4 64 204.8 96 211.2 96h19.2c6.4 0 108.8-32 211.2-96 64-38.4 108.8-83.2 147.2-134.4 44.8-64 70.4-134.4 70.4-204.8V115.2c6.4-19.2-6.4-32-25.6-38.4z m-44.8 512c0 108.8-64 198.4-179.2 275.2-51.2 32-108.8 57.6-179.2 83.2H512c-243.2-83.2-364.8-204.8-364.8-358.4V153.6c0-6.4 0-6.4 6.4-6.4l358.4-64h6.4l352 64c6.4 0 6.4 6.4 6.4 6.4v435.2z"/>
+                  <path d="M704 371.2L441.6 576 320 486.4c-19.2-12.8-38.4-12.8-51.2 6.4-12.8 12.8-12.8 38.4 6.4 51.2l140.8 108.8c6.4 6.4 12.8 6.4 19.2 6.4 12.8 0 19.2 0 25.6-6.4l288-224c19.2-12.8 19.2-38.4 6.4-51.2-6.4-19.2-32-19.2-51.2-6.4z"/>
+                </g>
+              </svg>
+            </span>
+            <span class="dd-tile-label">安全隐私</span>
+          </button>
+
+          <button type="button" class="dd-tile" data-tile="NETWORK">
+            <span class="dd-tile-icon" aria-hidden="true">
+              <svg viewBox="0 0 1024 1024" width="22" height="22" fill="currentColor">
+                <g transform="translate(512 512) scale(0.96) translate(-512 -512)">
+                  <path d="M909.989 343.281c-21.76-51.446-52.904-97.643-92.568-137.307-39.663-39.664-85.86-70.808-137.306-92.568-53.28-22.536-109.858-33.962-168.164-33.962S397.067 90.87 343.787 113.406c-51.446 21.76-97.643 52.904-137.307 92.568-39.664 39.664-70.808 85.86-92.568 137.307-22.536 53.28-33.962 109.858-33.962 168.164s11.426 114.884 33.962 168.164c21.76 51.445 52.904 97.643 92.568 137.306 39.664 39.664 85.86 70.809 137.307 92.568 53.28 22.535 109.858 33.962 168.164 33.962s114.884-11.427 168.164-33.962c51.445-21.76 97.643-52.904 137.306-92.568 39.664-39.663 70.809-85.86 92.568-137.306 22.535-53.28 33.962-109.858 33.962-168.164s-11.427-114.884-33.962-168.164zM543.951 376.03c17.57-0.243 35.095-0.683 52.536-1.368a1990.762 1990.762 0 0 0 91.131-5.678c10.157 34.378 16.643 71.314 19.389 110.46H543.951V376.03z m0-64.069V163.41c17.617 12.176 39.372 29.845 61.074 54.197 23.42 26.28 43.109 56.138 58.784 89.019-41.937 3.147-82.117 4.783-119.858 5.335z m-64-144.763v144.705a2038.572 2038.572 0 0 1-103.41-4.309 1929.6 1929.6 0 0 1-11.183-0.786c15.195-31.915 34.175-60.991 56.676-86.711 20.284-23.185 40.722-40.49 57.917-52.899zM370.842 371.354a2124.301 2124.301 0 0 0 109.109 4.606v103.484H322.25c2.742-39.079 9.208-75.96 19.335-110.285 9.453 0.776 19.21 1.512 29.257 2.195z m-112.731 108.09H145.342c3.916-45.757 16.208-89.778 36.139-130.276 20.257 3.578 52.836 8.759 95.407 13.641-9.902 36.699-16.182 75.682-18.777 116.635z m-0.859 64c1.975 39.144 9.712 78.242 23.101 116.799-44.093 4.976-77.797 10.319-98.621 13.992-20.08-40.64-32.458-84.841-36.39-130.792h111.91z m64.098 0h158.601v104.048c-36.37 0.602-72.818 2.13-109.109 4.601-8.41 0.573-16.612 1.182-24.609 1.821-14.322-36.523-22.659-73.543-24.883-110.47z m158.601 168.103v131.712c-16.974-15.877-36.574-35.962-56.038-59.735-18.064-22.064-33.892-44.698-47.379-67.668a2038.38 2038.38 0 0 1 103.417-4.309z m64 136.665V711.487c34.387 0.503 70.782 1.903 108.68 4.527-13.467 22.915-29.263 45.496-47.286 67.509-21.547 26.32-43.262 48.119-61.394 64.689z m52.536-199.426a2063.187 2063.187 0 0 0-52.536-1.384V543.444h163.958c-2.227 36.975-10.582 74.045-24.939 110.615a1994.972 1994.972 0 0 0-86.483-5.273z m175.521-105.342H878.56c-3.928 45.898-16.283 90.051-36.322 130.652a1822.84 1822.84 0 0 0-93.476-13.439c13.478-38.691 21.264-77.929 23.246-117.213z m-0.859-64c-2.605-41.111-8.924-80.238-18.891-117.061a1821.491 1821.491 0 0 0 90.233-13.075c19.89 40.46 32.158 84.432 36.07 130.136H771.149z m1.017-228.215a373.188 373.188 0 0 1 34.046 39.155 1772.853 1772.853 0 0 1-75.117 9.98c-19.529-46.785-45.825-88.91-78.291-125.338a423.863 423.863 0 0 0-5.386-5.927c46.185 18.263 88.573 45.955 124.748 82.13zM384.81 165.923a420.788 420.788 0 0 0-8.355 9.102c-32.552 36.525-58.904 78.775-78.449 125.71-32.357-3.484-59.48-7.244-80.226-10.469a373.386 373.386 0 0 1 33.956-39.037c38.338-38.338 83.654-67.152 133.074-85.306zM251.736 771.659a373.444 373.444 0 0 1-33.584-38.548c22.526-3.498 52.529-7.614 88.626-11.328 18.229 35.542 41.31 70.356 68.867 103.808a678.068 678.068 0 0 0 35.727 39.995c-59.757-16.875-114.524-48.814-159.636-93.927z m368.249 91.745a677.032 677.032 0 0 0 33.629-37.814c27.469-33.344 50.487-68.043 68.689-103.466a1780.315 1780.315 0 0 1 83.528 10.88 373.34 373.34 0 0 1-33.665 38.654c-43.23 43.232-95.324 74.373-152.181 91.746z"/>
+                </g>
+              </svg>
+            </span>
+            <span class="dd-tile-label">网络线路</span>
+          </button>
+
+          <button type="button" class="dd-tile" data-tile="FILE_TRANSFER">
+            <span class="dd-tile-icon" aria-hidden="true">
+              <svg viewBox="0 0 1024 1024" width="22" height="22" fill="currentColor">
+                <g transform="translate(512 512) scale(0.96) translate(-512 -512)">
+                  <path d="M842.666667 896h-661.333334C128 896 85.333333 853.333333 85.333333 800v-576C85.333333 170.666667 128 128 181.333333 128h162.133334c25.6 0 51.2 10.666667 70.4 29.866667l91.733333 98.133333c14.933333 14.933333 34.133333 23.466667 55.466667 23.466667h281.6c53.333333 0 96 42.666667 96 96v424.533333c0 53.333333-42.666667 96-96 96zM181.333333 192C164.266667 192 149.333333 204.8 149.333333 224v578.133333c0 17.066667 14.933333 29.866667 32 29.866667h661.333334c17.066667 0 32-14.933333 32-32V375.466667c0-17.066667-14.933333-32-32-32H561.066667c-38.4 0-74.666667-17.066667-102.4-44.8l-91.733334-98.133334c-6.4-6.4-14.933333-8.533333-23.466666-8.533333H181.333333z"/>
+                  <path d="M450.133333 740.266667c-8.533333 0-14.933333-2.133333-21.333333-8.533334l-76.8-68.266666c-12.8-10.666667-14.933333-32-2.133333-44.8 6.4-6.4 14.933333-10.666667 23.466666-10.666667h277.333334c17.066667 0 32 14.933333 32 32s-14.933333 32-32 32h-192l12.8 10.666667c12.8 10.666667 14.933333 32 2.133333 44.8-4.266667 8.533333-12.8 12.8-23.466667 12.8z"/>
+                  <path d="M650.666667 571.733333h-277.333334c-17.066667 0-32-14.933333-32-32s14.933333-32 32-32h192l-12.8-10.666666c-12.8-12.8-14.933333-32-2.133333-44.8s32-14.933333 44.8-2.133334l76.8 68.266667c12.8 10.666667 14.933333 32 2.133333 44.8-6.4 4.266667-14.933333 8.533333-23.466666 8.533333z"/>
+                </g>
+              </svg>
+            </span>
+            <span class="dd-tile-label">文件传输</span>
+          </button>
+
+          <button type="button" class="dd-tile" data-tile="MORE">
+            <span class="dd-tile-icon" aria-hidden="true">
+              <svg viewBox="0 0 1024 1024" width="22" height="22" fill="currentColor">
+                <g transform="translate(512 512) scale(1.02) translate(-512 -512)">
+                  <path d="M527.317333 951.722667L170.666667 745.813333V333.952l356.650666-205.909333 356.650667 205.909333v411.861333z m-291.797333-243.2l291.797333 168.448 291.797334-168.448v-337.066667l-291.797334-168.490667L235.52 371.456z"/>
+                  <path d="M527.402667 677.504a137.642667 137.642667 0 1 1 119.125333-68.821333 137.984 137.984 0 0 1-119.125333 68.821333z m0-210.346667a72.533333 72.533333 0 1 0 62.976 36.352 73.002667 73.002667 0 0 0-62.976-36.352z"/>
+                </g>
+              </svg>
+            </span>
+            <span class="dd-tile-label">更多设置</span>
+          </button>
+        </div>
+
+        <div id="ddFileStatusBanner" class="inline-banner hidden">正在建立 P2P / 中继文件传输通道...</div>
+        <div class="dd-divider"></div>
+        <div class="dd-footer">
+          <button id="ddDeleteBtn" type="button" class="btn dd-action-btn dd-delete-btn">删除</button>
+          <button id="ddCloseBtn" type="button" class="btn dd-action-btn dd-close-btn">关闭</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Edit / Add Remote Host Profile Modal (Android ProfileEditorDialog style) -->
+  <div id="remoteEditorModal" class="modal-backdrop hidden">
+    <div class="card modal-card modal-card-wide">
+      <div class="modal-header">
+        <div>
+          <div id="remoteEditorTitle" class="card-title">编辑被控端电脑配置</div>
+          <p id="remoteEditorSubtitle" class="subtitle">隧道凭据、RDP 登录信息与显示配置</p>
+        </div>
+        <button id="remoteEditorCloseBtn" type="button" class="btn btn-xs btn-ghost">关闭</button>
+      </div>
+
+      <div class="modal-scroll">
+        <div id="reControlledPanel" class="controlled-card hidden">
+          <div class="controlled-card-head">
+            <div class="controlled-title-wrap">
+              <span class="controlled-icon" aria-hidden="true">
+                <svg width="16" height="16" viewBox="0 0 1024 1024" fill="currentColor"><path d="M704 512a128 128 0 0 1 128 128v128a128 128 0 0 1-128 128H320a128 128 0 0 1-128-128v-128a128 128 0 0 1 128-128h384z m-336 128a48 48 0 1 0 0 96 48 48 0 0 0 0-96zM512 313.6c61.632 0 119.552 24.32 162.368 66.944a38.4 38.4 0 1 1-54.08 54.528A152.96 152.96 0 0 0 512 390.4a152.96 152.96 0 0 0-108.928 45.312 38.4 38.4 0 1 1-54.528-54.08A229.76 229.76 0 0 1 512 313.6z m0-192c113.28 0 219.52 44.8 298.24 123.264a38.4 38.4 0 1 1-54.272 54.4A344.32 344.32 0 0 0 512 198.4a344.32 344.32 0 0 0-244.8 101.632 38.4 38.4 0 1 1-54.4-54.208A421.12 421.12 0 0 1 512 121.6z"/></svg>
+              </span>
+              <span class="controlled-title">被控中</span>
+            </div>
+            <button id="reKickAllBtn" type="button" class="btn btn-xs btn-outline controlled-kick-all-btn">断开全部</button>
+          </div>
+          <button id="reControlledToggle" type="button" class="controlled-summary-row">
+            <span id="reControlledSummary">当前有 1 台设备正在控制此电脑</span>
+            <span id="reControlledArrow" class="controlled-arrow" aria-hidden="true">
+              <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"></polyline></svg>
+            </span>
+          </button>
+          <div id="reControlledList" class="controlled-list"></div>
+        </div>
+
+        <div class="section-label">基本配置</div>
+        <label class="field">
+          <span>备注名称</span>
+          <input id="reNameInput" type="text" maxlength="48" placeholder="例如：公司台式机 / ARM 云主机" />
+        </label>
+        <div id="reRdpCredSection" class="form-section" style="padding:0; gap:10px;">
+          <div class="form-row two-col">
+            <label class="field">
+              <span>RDP 用户名</span>
+              <input id="reUsernameInput" type="text" placeholder="如 Administrator / 用户名 / 邮箱" />
+            </label>
+            <label class="field">
+              <span>域（可选）</span>
+              <input id="reDomainInput" type="text" placeholder="本地账户留空" />
+            </label>
+          </div>
+          <label class="field">
+            <span>RDP 密码</span>
+            <div class="input-with-btn">
+              <input id="rePasswordInput" type="password" placeholder="填写后可免弹窗一键登录 RDP" />
+              <button id="reTogglePassBtn" type="button" class="btn btn-xs btn-outline">显示</button>
+            </div>
+          </label>
+          <div id="reCredHint" class="inline-banner warn hidden">未填写完整的用户名或密码，启动 RDP 时将由 Windows 弹窗询问登录凭据。</div>
+        </div>
+
+        <div class="divider"></div>
+        <div class="section-label">连接方式与传输</div>
+        <div id="reProtocolField" class="field">
+          <span>远控协议</span>
+          <div id="reProtocolChips" class="chip-group">
+            <button type="button" class="chip selected" data-val="RDP">RDP</button>
+            <button type="button" class="chip" data-val="DIRECT_STREAM">串流</button>
+          </div>
+        </div>
+        <div class="field">
+          <span>传输模式</span>
+          <div id="reTransportChips" class="chip-group">
+            <button type="button" class="chip selected" data-val="P2P_FIRST">P2P 直连</button>
+            <button type="button" class="chip" data-val="RELAY_ONLY">中继模式</button>
+            <button type="button" class="chip" data-val="DIRECT_TCP">RDP 直连 (IP)</button>
+          </div>
+        </div>
+
+        <label id="reAutoSwitchRow" class="switch-row">
+          <div>
+            <div class="switch-title">自动切换中继</div>
+            <div class="switch-sub">网络质量劣化且中继线路更优时自动切换为中继模式，关闭则保持手动设置不变</div>
+          </div>
+          <input id="reAutoSwitchCheck" type="checkbox" checked />
+          <span class="slider-pill"></span>
+        </label>
+        <label id="reAggressivePunchRow" class="switch-row">
+          <div>
+            <div class="switch-title">自动切换强力P2P打洞</div>
+            <div class="switch-sub">常规直连打洞失败后自动探测 NAT 并升级多端口穿透；无中继时前景自动接管，有中继时后台温和升级直连</div>
+          </div>
+          <input id="reAggressivePunchCheck" type="checkbox" checked />
+          <span class="slider-pill"></span>
+        </label>
+
+        <div id="reTunnelSection" class="form-section" style="padding:0; gap:10px;">
+          <div class="collapsed-cred-box">
+            <div>
+              <div id="reTunnelSummaryTitle" class="switch-title">隧道连接凭据</div>
+              <div class="switch-sub">房间名、密钥、多节点中转与 mTLS 指纹支持自动配对托管</div>
+            </div>
+            <button id="reTunnelToggleAdvBtn" type="button" class="btn btn-xs btn-outline">展开高级凭据</button>
+          </div>
+          <div id="reTunnelAdvancedFields" class="form-section hidden" style="padding:0; gap:10px;">
+            <div class="form-row two-col">
+              <label class="field">
+                <span>房间标识</span>
+                <input id="reTunnelRoomInput" type="text" placeholder="win-pc" />
+              </label>
+              <label class="field">
+                <span>房间密钥</span>
+                <input id="reTunnelTokenInput" type="password" placeholder="端到端房间密钥" />
+              </label>
+            </div>
+            <div class="relay-list-block">
+              <div class="utility-head">
+                <div>
+                  <div class="switch-title">连接使用的中转节点</div>
+                  <div class="switch-sub">从中转服务器列表按名称勾选；配对时自动匹配或加入全局列表</div>
+                </div>
+                <button id="reGoSettingsBtn" type="button" class="btn btn-xs btn-ghost">管理中转节点</button>
+              </div>
+              <div id="reRelayChips" class="relay-chip-grid"></div>
+            </div>
+            <div class="add-client-row" style="align-items:flex-end;">
+              <label class="field" style="flex:1;">
+                <span>被控电脑证书指纹</span>
+                <input id="rePeerFpInput" type="text" class="mono-small" placeholder="留空将在首次安全连接后自动锁定" />
+              </label>
+              <button id="reClearFpBtn" type="button" class="btn btn-outline">清除</button>
+            </div>
+          </div>
+        </div>
+
+        <div id="reDirectTcpSection" class="form-row two-col hidden">
+          <label class="field">
+            <span>被控电脑 IP / 域名</span>
+            <input id="reHostInput" type="text" placeholder="例如 192.168.1.10（非中转服务器地址）" />
+          </label>
+          <label class="field">
+            <span id="rePortLabel">RDP 端口 (默认 3389)</span>
+            <input id="rePortInput" type="text" value="3389" />
+          </label>
+        </div>
+
+        <div class="divider"></div>
+        <div id="reDisplaySectionTitle" class="section-label">画质与显示</div>
+        <div class="field">
+          <span>显示模式</span>
+          <div id="reDisplayModeChips" class="chip-group">
+            <button type="button" class="chip selected" data-val="true">全屏模式</button>
+            <button type="button" class="chip" data-val="false">窗口模式</button>
+          </div>
+        </div>
+        <div class="field">
+          <span>分辨率</span>
+          <div id="reResolutionChips" class="chip-group">
+            <button type="button" class="chip selected" data-w="0" data-h="0">跟随本机显示器</button>
+            <button type="button" class="chip" data-w="3840" data-h="2160">4K 3840×2160</button>
+            <button type="button" class="chip" data-w="2560" data-h="1440">2K 2560×1440</button>
+            <button type="button" class="chip" data-w="1920" data-h="1200">16:10 1920×1200</button>
+            <button type="button" class="chip" data-w="1920" data-h="1080">1080p 1920×1080</button>
+            <button type="button" class="chip" data-w="1280" data-h="720">720p 1280×720</button>
+          </div>
+        </div>
+        <div class="field">
+          <span id="reScaleLabel">显示缩放</span>
+          <div id="reScaleChips" class="chip-group">
+            <button type="button" class="chip selected" data-val="0">默认</button>
+            <button type="button" class="chip" data-val="100">100%</button>
+            <button type="button" class="chip" data-val="125">125%</button>
+            <button type="button" class="chip" data-val="150">150%</button>
+            <button type="button" class="chip" data-val="175">175%</button>
+            <button type="button" class="chip" data-val="200">200%</button>
+            <button type="button" class="chip" data-val="225">225%</button>
+            <button type="button" class="chip" data-val="250">250%</button>
+          </div>
+        </div>
+        <div id="reStreamQualitySection" class="form-section hidden" style="padding:0; gap:10px;">
+          <div class="field">
+            <span>目标帧率</span>
+            <div id="reStreamFpsChips" class="chip-group">
+              <button type="button" class="chip" data-val="30">30 fps</button>
+              <button type="button" class="chip selected" data-val="60">60 fps</button>
+              <button type="button" class="chip" data-val="90">90 fps</button>
+              <button type="button" class="chip" data-val="120">120 fps</button>
+            </div>
+          </div>
+          <div class="field">
+            <span>目标传输码率</span>
+            <div id="reStreamBitrateChips" class="chip-group">
+              <button type="button" class="chip selected" data-val="0">自动</button>
+              <button type="button" class="chip" data-val="5">5 Mbps</button>
+              <button type="button" class="chip" data-val="15">15 Mbps</button>
+              <button type="button" class="chip" data-val="30">30 Mbps</button>
+              <button type="button" class="chip" data-val="60">60 Mbps</button>
+            </div>
+          </div>
+          <div class="field">
+            <span>视频编码</span>
+            <div id="reStreamCodecChips" class="chip-group">
+              <button type="button" class="chip selected" data-val="true">HEVC 优先</button>
+              <button type="button" class="chip" data-val="false">H.264</button>
+            </div>
+          </div>
+        </div>
+        <label id="reDynResRow" class="switch-row">
+          <div>
+            <div class="switch-title">随窗口动态调整分辨率</div>
+            <div class="switch-sub">远程桌面分辨率随窗口大小动态调整</div>
+          </div>
+          <input id="reDynResCheck" type="checkbox" checked />
+          <span class="slider-pill"></span>
+        </label>
+        <label class="switch-row">
+          <div>
+            <div class="switch-title">全键盘按键拦截</div>
+            <div id="reInterceptKeysSub" class="switch-sub">远控窗口位于前台并获得焦点时接管 Win / Alt+Tab / Alt+F4 等组合键，切出焦点或按 Ctrl+Alt 临时关闭</div>
+          </div>
+          <input id="reInterceptKeysCheck" type="checkbox" checked />
+          <span class="slider-pill"></span>
+        </label>
+        <label class="switch-row">
+          <div>
+            <div class="switch-title">音频重定向</div>
+            <div id="reAudioSub" class="switch-sub">被控端静音，由本机播放被控端音频</div>
+          </div>
+          <input id="reAudioCheck" type="checkbox" checked />
+          <span class="slider-pill"></span>
+        </label>
+        <label class="switch-row">
+          <div>
+            <div class="switch-title">剪贴板同步</div>
+            <div id="reClipSub" class="switch-sub">允许本机与被控端 Windows 双向同步剪贴板</div>
+          </div>
+          <input id="reClipCheck" type="checkbox" checked />
+          <span class="slider-pill"></span>
+        </label>
+        <div id="reStreamBehaviorSection" class="form-section hidden" style="padding:0; gap:10px;">
+          <label id="reVirtualDisplayRow" class="switch-row">
+            <div>
+              <div class="switch-title">虚拟显示器</div>
+              <div id="reVirtualDisplaySub" class="switch-sub">创建匹配目标分辨率的虚拟屏幕以 1:1 对齐画面</div>
+            </div>
+            <input id="reVirtualDisplayCheck" type="checkbox" checked />
+            <span class="slider-pill"></span>
+          </label>
+          <label id="rePrivacyScreenRow" class="switch-row">
+            <div>
+              <div class="switch-title">隐私屏模式</div>
+              <div id="rePrivacyScreenSub" class="switch-sub">串流时自动熄灭被控端物理显示器，断开自动恢复（需开启虚拟显示器）</div>
+            </div>
+            <input id="rePrivacyScreenCheck" type="checkbox" />
+            <span class="slider-pill"></span>
+          </label>
+          <label id="reAutoUnlockRow" class="switch-row">
+            <div>
+              <div id="reAutoUnlockTitle" class="switch-title">连接时自动解锁 Windows</div>
+              <div id="reAutoUnlockSub" class="switch-sub">检测到锁屏界面时自动输入下方填写的锁屏 PIN / 解锁密码</div>
+            </div>
+            <input id="reAutoUnlockCheck" type="checkbox" checked />
+            <span class="slider-pill"></span>
+          </label>
+          <label id="reUnlockPassField" class="field">
+            <span id="reUnlockPassLabel">Windows 锁屏解锁 PIN / 密码</span>
+            <div class="input-with-btn">
+              <input id="reUnlockPasswordInput" type="password" placeholder="填写 Windows Hello PIN 或锁屏密码" />
+              <button id="reToggleUnlockPassBtn" type="button" class="btn btn-xs btn-outline">显示</button>
+            </div>
+          </label>
+          <div id="reStreamUnlockHint" class="inline-banner warn hidden">未填写锁屏解锁 PIN / 密码，若被控端处于锁屏状态，连接后需手动输入解锁。</div>
+          <label class="switch-row">
+            <div>
+              <div class="switch-title">断开连接后自动锁屏</div>
+              <div id="reLockOnDiscSub" class="switch-sub">主动关闭或掉线超时后恢复屏幕并锁定被控端 Windows</div>
+            </div>
+            <input id="reLockOnDisconnectCheck" type="checkbox" />
+            <span class="slider-pill"></span>
+          </label>
+          <label class="switch-row">
+            <div>
+              <div class="switch-title">阻止被控端输入</div>
+              <div class="switch-sub">开启后远控时不响应被控端物理键鼠输入</div>
+            </div>
+            <input id="reBlockHostInputCheck" type="checkbox" />
+            <span class="slider-pill"></span>
+          </label>
+        </div>
+      </div>
+
+      <div class="settings-footer" style="padding-top:10px;">
+        <div class="btn-row">
+          <button id="remoteEditorDeleteBtn" type="button" class="btn btn-danger-outline hidden">删除设备</button>
+          <span id="remoteEditorHint" class="muted">修改配置即时持久化到本地</span>
+        </div>
+        <div class="btn-row">
+          <button id="remoteEditorCancelBtn" type="button" class="btn btn-outline">取消</button>
+          <button id="remoteEditorSaveBtn" type="button" class="btn btn-primary">保存配置</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- VDD Install Failure Guide Modal -->
+  <div id="vddGuideModal" class="modal-backdrop hidden">
+    <div class="card modal-card modal-card-wide">
+      <div class="modal-header">
+        <div>
+          <div id="vddGuideTitle" class="card-title">虚拟显示器驱动安装指引</div>
+          <p id="vddGuideSubtitle" class="subtitle"></p>
+        </div>
+        <button id="vddGuideCloseBtn" type="button" class="btn btn-xs btn-ghost">关闭</button>
+      </div>
+
+      <div class="modal-scroll">
+        <div id="vddGuideErrorBox" class="inline-banner error vdd-guide-error"></div>
+
+        <div id="vddGuideTabs" class="chip-group">
+          <button type="button" class="chip" data-tab="reboot">重启后完成设置</button>
+          <button type="button" class="chip selected" data-tab="testsigning">方式一：测试模式命令行（云服务器 / 无安全启动）</button>
+          <button type="button" class="chip" data-tab="f7">方式二：启动设置 F7（品牌机 / 开启安全启动）</button>
+          <button type="button" class="chip" data-tab="general">通用排查步骤</button>
+        </div>
+
+        <div id="vddGuideSteps" class="vdd-guide-steps"></div>
+      </div>
+
+      <div class="settings-footer" style="padding-top:10px;">
+        <button id="vddGuideCopyAllBtn" type="button" class="btn btn-outline">复制错误信息与步骤</button>
+        <div class="btn-row">
+          <button id="vddGuideCancelBtn" type="button" class="btn btn-outline">关闭</button>
+          <button id="vddGuideRetryBtn" type="button" class="btn btn-primary">重试安装</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Wireless Extended Display Popover -->
+  <div id="extendPopover" class="extend-popover hidden" role="dialog" aria-label="无线副屏">
+    <div class="extend-popover-card">
+      <div class="extend-pop-head">
+        <div class="extend-pop-title-row">
+          <span class="extend-pop-title">无线副屏</span>
+          <span id="extendActivePill" class="tag tag-primary hidden">使用中</span>
+        </div>
+        <p class="extend-pop-sub">可将已配对的移动设备扩展为本机的可触控副屏。使用时，请确保移动设备已打开 BB远控。</p>
+      </div>
+
+      <div id="extendVddBanner" class="extend-vdd-banner hidden">
+        <span>需先安装虚拟显示器驱动 (ParsecVDD)</span>
+        <button id="extendInstallVddBtn" type="button" class="btn btn-xs btn-primary">安装驱动</button>
+      </div>
+
+      <div class="extend-divider"></div>
+
+      <div class="extend-section-head">
+        <span>可连接设备</span>
+        <button id="extendRefreshBtn" type="button" class="extend-icon-btn" title="刷新在线设备">
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 4 23 10 17 10"></polyline><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"></path></svg>
+        </button>
+      </div>
+
+      <div id="extendOnlineList" class="extend-dev-list"></div>
+
+      <div class="extend-divider"></div>
+
+      <button id="extendOfflineToggle" type="button" class="extend-collapse-btn">
+        <span>其他设备</span>
+        <span id="extendOfflineArrow" class="extend-arrow">›</span>
+      </button>
+      <div id="extendOfflineList" class="extend-dev-list hidden"></div>
+
+      <div class="extend-divider"></div>
+
+      <button id="extendDisplaySettingsBtn" type="button" class="extend-layout-btn" title="打开系统显示设置">
+        <span>布局方向</span>
+        <span class="extend-arrow">›</span>
+      </button>
+    </div>
+
+    <div id="extendSubmenu" class="extend-cascade-card extend-submenu hidden">
+      <button type="button" class="extend-menu-item" data-sub="display"><span>显示</span><span class="extend-arrow">›</span></button>
+      <button type="button" class="extend-menu-item" data-sub="orientation"><span>方向</span><span class="extend-arrow">›</span></button>
+      <button type="button" class="extend-menu-item" data-sub="quality"><span>画质</span><span class="extend-arrow">›</span></button>
+      <div class="extend-divider"></div>
+      <button id="extendDisconnectBtn" type="button" class="extend-menu-item extend-menu-danger"><span>断开副屏</span></button>
+    </div>
+
+    <div id="extendDetailMenu" class="extend-cascade-card extend-detail-menu hidden"></div>
+  </div>
+
+  <!-- Takeover Confirmation Modal -->
+  <div id="takeoverConfirmModal" class="modal-backdrop hidden">
+    <div class="card modal-card" style="max-width:420px;">
+      <div class="modal-header">
+        <div>
+          <div class="card-title">设备正在被控制</div>
+        </div>
+      </div>
+      <div class="modal-scroll" style="padding-top:4px;">
+        <p id="takeoverConfirmDesc" class="subtitle" style="line-height:1.6; color: var(--text-primary);"></p>
+      </div>
+      <div class="settings-footer" style="padding-top:12px; justify-content:flex-end;">
+        <div class="btn-row">
+          <button id="takeoverCancelBtn" type="button" class="btn btn-outline">取消</button>
+          <button id="takeoverProceedBtn" type="button" class="btn btn-primary">确认接管</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Stop Service Confirmation Modal -->
+  <div id="stopServiceConfirmModal" class="modal-backdrop hidden">
+    <div class="card modal-card" role="dialog" aria-modal="true" aria-labelledby="stopServiceConfirmTitle" style="max-width:420px;">
+      <div class="modal-header">
+        <div>
+          <div id="stopServiceConfirmTitle" class="card-title">确认停止后台服务</div>
+        </div>
+      </div>
+      <div class="modal-scroll" style="padding-top:4px;">
+        <p id="stopServiceConfirmDesc" class="subtitle" style="line-height:1.6; color: var(--text-primary);"></p>
+      </div>
+      <div class="settings-footer" style="padding-top:12px; justify-content:flex-end;">
+        <div class="btn-row">
+          <button id="stopServiceCancelBtn" type="button" class="btn btn-outline">取消</button>
+          <button id="stopServiceProceedBtn" type="button" class="btn btn-danger-outline">确认停止</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div id="editContextMenu" class="edit-context-menu hidden" role="menu" aria-label="编辑菜单"></div>
+  <div id="toast" class="toast hidden"></div>
+  <script src="markdown.js"></script>
+  <script src="edit_menu.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

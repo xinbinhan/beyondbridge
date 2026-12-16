@@ -27,13 +27,13 @@ def main():
     root = Path(__file__).parent
     files = {name: (root / name).read_text(encoding="utf-8").replace("\r\n", "\n").encode()
              for name in ("install.sh", "uninstall.sh", "README_CN.txt")}
-    files["ldq-remote-relay"] = program
+    files["beyondbridge-relay"] = program
     files["SOURCE_INFO.txt"] = (
-        "Repository: xinbinhan/ldq-remote\n"
+        "Repository: xinbinhan/beyondbridge\n"
         f"Installer revision: {args.revision}\n"
         "Program release: v0.2.12\n"
         f"Program SHA-256: {PROGRAM_SHA}\n"
-        "Program URL: https://github.com/xinbinhan/ldq-remote/releases/download/v0.2.12/ldq-remote-relay-v0.2.12-linux-amd64\n"
+        "Program URL: https://github.com/xinbinhan/beyondbridge/releases/download/v0.2.12/ldq-remote-relay-v0.2.12-linux-amd64\n"
     ).encode("ascii")
     files["SHA256SUMS.txt"] = "".join(f"{digest(data)}  {name}\n" for name, data in sorted(files.items())).encode("ascii")
     archive = io.BytesIO()
@@ -46,7 +46,7 @@ def main():
             for name, data in sorted(files.items()):
                 entry = tarfile.TarInfo(f"{NAME}/{name}")
                 entry.size = len(data)
-                entry.mode = 0o755 if name.endswith(".sh") or name == "ldq-remote-relay" else 0o644
+                entry.mode = 0o755 if name.endswith(".sh") or name == "beyondbridge-relay" else 0o644
                 tar.addfile(entry, io.BytesIO(data))
     payload = archive.getvalue()
     bootstrap = f'''#!/bin/bash

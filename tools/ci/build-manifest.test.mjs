@@ -12,13 +12,13 @@ test("computeAndroidVersionCode calculates major*10000 + minor*100 + patch", () 
 
 test("mergeUpdateManifest builds full multi-platform release and prefers signed APK", () => {
   const sums = [
-    "1111111111111111111111111111111111111111111111111111111111111111  ldq-remote-v0.2.0-windows-amd64-setup.exe",
-    "2222222222222222222222222222222222222222222222222222222222222222  ldq-remote-v0.2.0-windows-amd64-portable.zip",
-    "3333333333333333333333333333333333333333333333333333333333333333  ldq-remote-v0.2.0-windows-arm64-setup.exe",
-    "4444444444444444444444444444444444444444444444444444444444444444  ldq-remote-v0.2.0-android-arm64.apk",
-    "5555555555555555555555555555555555555555555555555555555555555555  ldq-remote-v0.2.0-android-arm64-debug.apk",
-    "6666666666666666666666666666666666666666666666666666666666666666  ldq-remote-relay-v0.2.0-linux-amd64",
-    "7777777777777777777777777777777777777777777777777777777777777777  ldq-remote-relay-v0.2.0-linux-arm64",
+    "1111111111111111111111111111111111111111111111111111111111111111  beyondbridge-v0.2.0-windows-amd64-setup.exe",
+    "2222222222222222222222222222222222222222222222222222222222222222  beyondbridge-v0.2.0-windows-amd64-portable.zip",
+    "3333333333333333333333333333333333333333333333333333333333333333  beyondbridge-v0.2.0-windows-arm64-setup.exe",
+    "4444444444444444444444444444444444444444444444444444444444444444  beyondbridge-v0.2.0-android-arm64.apk",
+    "5555555555555555555555555555555555555555555555555555555555555555  beyondbridge-v0.2.0-android-arm64-debug.apk",
+    "6666666666666666666666666666666666666666666666666666666666666666  beyondbridge-relay-v0.2.0-linux-amd64",
+    "7777777777777777777777777777777777777777777777777777777777777777  beyondbridge-relay-v0.2.0-linux-arm64",
   ].join("\n");
 
   const parsedMap = parseSha256Sums(sums);
@@ -33,18 +33,18 @@ test("mergeUpdateManifest builds full multi-platform release and prefers signed 
     notes: "Full release notes",
     sha256SumsText: sums,
     assetSizes: {
-      "ldq-remote-v0.2.0-windows-amd64-setup.exe": 123456,
-      "ldq-remote-v0.2.0-android-arm64.apk": 987654,
+      "beyondbridge-v0.2.0-windows-amd64-setup.exe": 123456,
+      "beyondbridge-v0.2.0-android-arm64.apk": 987654,
     },
   });
 
   assert.equal(manifest.windows.amd64.version, "0.2.0");
   assert.equal(manifest.windows.amd64.setup.size, 123456);
-  assert.equal(manifest.windows.arm64.setup.name, "ldq-remote-v0.2.0-windows-arm64-setup.exe");
-  assert.equal(manifest.android.arm64.apk.name, "ldq-remote-v0.2.0-android-arm64.apk");
+  assert.equal(manifest.windows.arm64.setup.name, "beyondbridge-v0.2.0-windows-arm64-setup.exe");
+  assert.equal(manifest.android.arm64.apk.name, "beyondbridge-v0.2.0-android-arm64.apk");
   assert.equal(manifest.android.arm64.versionCode, 200);
-  assert.equal(manifest.relay.linuxAmd64.name, "ldq-remote-relay-v0.2.0-linux-amd64");
-  assert.equal(manifest.relay.linuxArm64.name, "ldq-remote-relay-v0.2.0-linux-arm64");
+  assert.equal(manifest.relay.linuxAmd64.name, "beyondbridge-relay-v0.2.0-linux-amd64");
+  assert.equal(manifest.relay.linuxArm64.name, "beyondbridge-relay-v0.2.0-linux-arm64");
 });
 
 test("single-component releases update only target platform and preserve others", () => {
@@ -55,9 +55,9 @@ test("single-component releases update only target platform and preserve others"
     semver: "0.2.0",
     publishedAt: "2026-11-30T08:00:00Z",
     sha256SumsText: [
-      "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa  ldq-remote-v0.2.0-windows-amd64-setup.exe",
-      "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb  ldq-remote-v0.2.0-android-arm64.apk",
-      "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc  ldq-remote-relay-v0.2.0-linux-amd64",
+      "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa  beyondbridge-v0.2.0-windows-amd64-setup.exe",
+      "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb  beyondbridge-v0.2.0-android-arm64.apk",
+      "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc  beyondbridge-relay-v0.2.0-linux-amd64",
     ].join("\n"),
   });
 
@@ -70,7 +70,7 @@ test("single-component releases update only target platform and preserve others"
     semver: "0.2.1",
     publishedAt: "2026-12-01T08:00:00Z",
     notes: "Android hotfix",
-    sha256SumsText: "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd  ldq-remote-v0.2.1-android-arm64.apk",
+    sha256SumsText: "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd  beyondbridge-v0.2.1-android-arm64.apk",
   });
   assert.equal(afterAndroid.android.arm64.version, "0.2.1");
   assert.equal(afterAndroid.android.arm64.tag, "android-v0.2.1");
@@ -87,7 +87,7 @@ test("single-component releases update only target platform and preserve others"
     semver: "0.2.3",
     publishedAt: "2026-12-02T08:00:00Z",
     notes: "Windows hotfix",
-    sha256SumsText: "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee  ldq-remote-v0.2.3-windows-amd64-setup.exe",
+    sha256SumsText: "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee  beyondbridge-v0.2.3-windows-amd64-setup.exe",
   });
   assert.equal(afterWindows.windows.amd64.version, "0.2.3");
   assert.equal(afterWindows.windows.amd64.tag, "windows-v0.2.3");
@@ -104,22 +104,22 @@ test("single-component releases update only target platform and preserve others"
     publishedAt: "2026-12-03T08:00:00Z",
     notes: "macOS release",
     sha256SumsText: [
-      "f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1  ldq-remote-darwin-v0.2.4-darwin-arm64.dmg",
-      "f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2  ldq-remote-darwin-v0.2.4-darwin-arm64-portable.zip",
-      "f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3  ldq-remote-darwin-v0.2.4-darwin-amd64.dmg",
-      "f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4  ldq-remote-darwin-v0.2.4-darwin-arm64.pkg",
+      "f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1  beyondbridge-darwin-v0.2.4-darwin-arm64.dmg",
+      "f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2  beyondbridge-darwin-v0.2.4-darwin-arm64-portable.zip",
+      "f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3  beyondbridge-darwin-v0.2.4-darwin-amd64.dmg",
+      "f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4  beyondbridge-darwin-v0.2.4-darwin-arm64.pkg",
     ].join("\n"),
     assetSizes: {
-      "ldq-remote-darwin-v0.2.4-darwin-arm64.dmg": 23456789,
+      "beyondbridge-darwin-v0.2.4-darwin-arm64.dmg": 23456789,
     },
   });
   assert.equal(afterDarwin.darwin.arm64.version, "0.2.4");
   assert.equal(afterDarwin.darwin.arm64.tag, "darwin-v0.2.4");
-  assert.equal(afterDarwin.darwin.arm64.setup.name, "ldq-remote-darwin-v0.2.4-darwin-arm64.pkg");
-  assert.equal(afterDarwin.darwin.arm64.dmg.name, "ldq-remote-darwin-v0.2.4-darwin-arm64.dmg");
+  assert.equal(afterDarwin.darwin.arm64.setup.name, "beyondbridge-darwin-v0.2.4-darwin-arm64.pkg");
+  assert.equal(afterDarwin.darwin.arm64.dmg.name, "beyondbridge-darwin-v0.2.4-darwin-arm64.dmg");
   assert.equal(afterDarwin.darwin.arm64.dmg.size, 23456789);
-  assert.equal(afterDarwin.darwin.arm64.portable.name, "ldq-remote-darwin-v0.2.4-darwin-arm64-portable.zip");
-  assert.equal(afterDarwin.darwin.amd64.dmg.name, "ldq-remote-darwin-v0.2.4-darwin-amd64.dmg");
+  assert.equal(afterDarwin.darwin.arm64.portable.name, "beyondbridge-darwin-v0.2.4-darwin-arm64-portable.zip");
+  assert.equal(afterDarwin.darwin.amd64.dmg.name, "beyondbridge-darwin-v0.2.4-darwin-amd64.dmg");
   assert.equal(afterDarwin.windows.amd64.version, "0.2.3");
   assert.equal(afterDarwin.android.arm64.version, "0.2.1");
   assert.equal(afterDarwin.relay.version, "0.2.0");

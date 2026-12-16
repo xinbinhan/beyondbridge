@@ -45,8 +45,8 @@ function Resolve-ComponentVersionMeta {
     param([string]$Component = "windows")
     $raw = if ($VersionOverride -and $VersionOverride.Trim()) {
         $VersionOverride.Trim()
-    } elseif ($env:LDQ_BUILD_VERSION -and $env:LDQ_BUILD_VERSION.Trim()) {
-        $env:LDQ_BUILD_VERSION.Trim()
+    } elseif ($env:BEYONDBRIDGE_BUILD_VERSION -and $env:BEYONDBRIDGE_BUILD_VERSION.Trim()) {
+        $env:BEYONDBRIDGE_BUILD_VERSION.Trim()
     } elseif ($VersionsMap -and $VersionsMap.PSObject.Properties[$Component] -and $VersionsMap.$Component) {
         [string]$VersionsMap.$Component
     } else {
@@ -204,7 +204,7 @@ function Build-GoApp {
         $env:CGO_ENABLED = "0"
         $env:GOOS = $GoOS
         $env:GOARCH = $GoArch
-        $fullLdFlags = "$LdFlags -X com.ldq/ldq-tunnel.AppVersion=$TargetVersionTag -X main.appVersion=$TargetVersionTag"
+        $fullLdFlags = "$LdFlags -X com.beyondbridge/beyondbridge-tunnel.AppVersion=$TargetVersionTag -X main.appVersion=$TargetVersionTag"
         $argsList = @("build", "-ldflags=$fullLdFlags")
         if ($Tags -ne "") {
             $argsList += @("-tags", $Tags)
@@ -318,17 +318,17 @@ function Download-ParsecVddInstaller {
 }
 
 function Ensure-ParsecVddAssets {
-    $override = if ($VddDir) { $VddDir } elseif ($env:LDQ_VDD_DIR) { $env:LDQ_VDD_DIR } else { $null }
+    $override = if ($VddDir) { $VddDir } elseif ($env:BEYONDBRIDGE_VDD_DIR) { $env:BEYONDBRIDGE_VDD_DIR } else { $null }
     if ($override) {
         $resolvedOverride = if ([System.IO.Path]::IsPathRooted($override)) { $override } else { Join-Path $RepoRoot $override }
         if (-not (Test-ParsecVddDir $resolvedOverride -WarnMismatch)) {
-            throw "Invalid custom Parsec VDD directory (-VddDir / LDQ_VDD_DIR): $resolvedOverride (missing files or SHA-256 mismatch)"
+            throw "Invalid custom Parsec VDD directory (-VddDir / BEYONDBRIDGE_VDD_DIR): $resolvedOverride (missing files or SHA-256 mismatch)"
         }
         Write-Host "==> Using custom Parsec VDD directory: $resolvedOverride"
         return $resolvedOverride
     }
 
-    $localAssetsDir = Join-Path $RepoRoot "tools\ldq-remote-service\assets\vdd"
+    $localAssetsDir = Join-Path $RepoRoot "tools\beyondbridge-service\assets\vdd"
     if (Test-ParsecVddDir $localAssetsDir) {
         Write-Host "==> Using verified local Parsec VDD assets: $localAssetsDir"
         return $localAssetsDir
@@ -343,7 +343,7 @@ function Ensure-ParsecVddAssets {
 
     $sevenZip = Find-7ZipExe
     if (-not $sevenZip) {
-        throw "7-Zip (7z.exe) not found to extract Parsec VDD installer. Install via: winget install --id 7zip.7zip (or pass -VddDir / set LDQ_VDD_DIR)"
+        throw "7-Zip (7z.exe) not found to extract Parsec VDD installer. Install via: winget install --id 7zip.7zip (or pass -VddDir / set BEYONDBRIDGE_VDD_DIR)"
     }
 
     $installerPath = Join-Path $cacheBaseDir "parsec-vdd-$ParsecVddVersion.exe"
@@ -411,7 +411,7 @@ function Package-WindowsInstaller {
         [string]$TargetVersionTag = $VersionTag,
         [string]$TargetWinVer = $WinVer
     )
-    $issFile = Join-Path $RepoRoot "tools\installer\ldq-remote.iss"
+    $issFile = Join-Path $RepoRoot "tools\installer\beyondbridge.iss"
     if (-not (Test-Path $issFile)) {
         throw "Missing installer script: $issFile"
     }
@@ -422,7 +422,7 @@ function Package-WindowsInstaller {
     $stageDir = Join-Path $RepoRoot "build\stage\windows-$Arch"
     $distDir = Join-Path $RepoRoot "dist"
     New-Item -ItemType Directory -Force $distDir | Out-Null
-    Invoke-NativeChecked "package Windows setup -> dist\ldq-remote-$TargetVersionTag-windows-$Arch-setup.exe" {
+    Invoke-NativeChecked "package Windows setup -> dist\beyondbridge-$TargetVersionTag-windows-$Arch-setup.exe" {
         & $isccPath "/Q" "/DMyRepoRoot=$RepoRoot" "/DMyAppVersion=$TargetNumericCore" "/DMyAppVersionTag=$TargetVersionTag" "/DMyWinVer=$TargetWinVer" "/DMyArch=$Arch" "/DMyStageDir=$stageDir" $issFile
     }
 }
@@ -436,7 +436,7 @@ function Package-WindowsPortable {
     $distDir = Join-Path $RepoRoot "dist"
     New-Item -ItemType Directory -Force $distDir | Out-Null
 
-    $bundleName = "beyond-bridge-$TargetVersionTag-windows-$Arch"
+    $bundleName = "beyondbridge-$TargetVersionTag-windows-$Arch"
     $zipPath = Join-Path $distDir "$bundleName-portable.zip"
     if (Test-Path $zipPath) {
         Remove-Item -Force $zipPath
@@ -450,7 +450,7 @@ function Package-WindowsPortable {
     New-Item -ItemType Directory -Force $bundleDir | Out-Null
 
     try {
-        foreach ($binName in @("ldq-remote.exe", "ldq-remote-service.exe", "ldq-remote-streamer.exe", "ldq-remote-viewer.exe")) {
+        foreach ($binName in @("beyondbridge.exe", "beyondbridge-service.exe", "beyondbridge-streamer.exe", "beyondbridge-viewer.exe")) {
             $src = Join-Path $stageDir $binName
             if (-not (Test-Path $src -PathType Leaf)) {
                 throw "Missing required portable binary: $src"
@@ -516,15 +516,15 @@ function Find-AndroidNdkClang {
     return $null
 }
 
-$env:LDQ_VER_MAJOR = "$VerMajor"
-$env:LDQ_VER_MINOR = "$VerMinor"
-$env:LDQ_VER_PATCH = "$VerPatch"
-$env:LDQ_VER_BUILD = "$VerBuild"
+$env:BEYONDBRIDGE_VER_MAJOR = "$VerMajor"
+$env:BEYONDBRIDGE_VER_MINOR = "$VerMinor"
+$env:BEYONDBRIDGE_VER_PATCH = "$VerPatch"
+$env:BEYONDBRIDGE_VER_BUILD = "$VerBuild"
 
 try {
     if ($Target -in @("all", "windows-amd64", "windows-arm64")) {
-        Sync-WinRes "tools\ldq-remote-service\cmd\ldq-remote-service"
-        Sync-WinRes "tools\ldq-remote"
+        Sync-WinRes "tools\beyondbridge-service\cmd\beyondbridge-service"
+        Sync-WinRes "tools\beyondbridge"
     }
     if ($Target -eq "p2p-probe") {
         Sync-WinRes "tools\p2p-probe"
@@ -532,11 +532,11 @@ try {
 
     if ($Target -in @("all", "windows-amd64")) {
         if (-not $SkipCpp) {
-            Invoke-NativeChecked "build ldq-remote-streamer (windows/amd64)" { cmd /c "tools\ldq-remote-streamer\build.bat" }
-            Invoke-NativeChecked "build ldq-remote-viewer (windows/amd64)" { cmd /c "tools\ldq-remote-viewer\build.bat" }
+            Invoke-NativeChecked "build beyondbridge-streamer (windows/amd64)" { cmd /c "tools\beyondbridge-streamer\build.bat" }
+            Invoke-NativeChecked "build beyondbridge-viewer (windows/amd64)" { cmd /c "tools\beyondbridge-viewer\build.bat" }
         }
-        Build-GoApp "tools\ldq-remote-service" ".\cmd\ldq-remote-service" "windows" "amd64" "build\stage\windows-amd64\ldq-remote-service.exe"
-        Build-GoApp "tools\ldq-remote" "." "windows" "amd64" "build\stage\windows-amd64\ldq-remote.exe" "desktop,production" "-w -s -H windowsgui"
+        Build-GoApp "tools\beyondbridge-service" ".\cmd\beyondbridge-service" "windows" "amd64" "build\stage\windows-amd64\beyondbridge-service.exe"
+        Build-GoApp "tools\beyondbridge" "." "windows" "amd64" "build\stage\windows-amd64\beyondbridge.exe" "desktop,production" "-w -s -H windowsgui"
         $vddSrcDir = Ensure-ParsecVddAssets
         Sync-VddAssets $vddSrcDir "build\stage\windows-amd64\vdd"
         if (-not $SkipInstaller) {
@@ -549,11 +549,11 @@ try {
 
     if ($Target -in @("all", "windows-arm64")) {
         if (-not $SkipCpp) {
-            Invoke-NativeChecked "build ldq-remote-streamer (windows/arm64)" { cmd /c "tools\ldq-remote-streamer\build_arm64.bat" }
-            Invoke-NativeChecked "build ldq-remote-viewer (windows/arm64)" { cmd /c "tools\ldq-remote-viewer\build_arm64.bat" }
+            Invoke-NativeChecked "build beyondbridge-streamer (windows/arm64)" { cmd /c "tools\beyondbridge-streamer\build_arm64.bat" }
+            Invoke-NativeChecked "build beyondbridge-viewer (windows/arm64)" { cmd /c "tools\beyondbridge-viewer\build_arm64.bat" }
         }
-        Build-GoApp "tools\ldq-remote-service" ".\cmd\ldq-remote-service" "windows" "arm64" "build\stage\windows-arm64\ldq-remote-service.exe"
-        Build-GoApp "tools\ldq-remote" "." "windows" "arm64" "build\stage\windows-arm64\ldq-remote.exe" "desktop,production" "-w -s -H windowsgui"
+        Build-GoApp "tools\beyondbridge-service" ".\cmd\beyondbridge-service" "windows" "arm64" "build\stage\windows-arm64\beyondbridge-service.exe"
+        Build-GoApp "tools\beyondbridge" "." "windows" "arm64" "build\stage\windows-arm64\beyondbridge.exe" "desktop,production" "-w -s -H windowsgui"
         if (-not $SkipInstaller) {
             Package-WindowsInstaller "arm64"
         }
@@ -565,13 +565,13 @@ try {
     if ($Target -in @("all", "linux-amd64")) {
         $relayMeta = Resolve-ComponentVersionMeta "relay"
         $relayTag = $relayMeta.VersionTag
-        Build-GoApp "tools/ldq-remote-service" "./cmd/ldq-remote-service" "linux" "amd64" "dist/ldq-remote-relay-$relayTag-linux-amd64" "" "-w -s" $relayTag
+        Build-GoApp "tools/beyondbridge-service" "./cmd/beyondbridge-service" "linux" "amd64" "dist/beyondbridge-relay-$relayTag-linux-amd64" "" "-w -s" $relayTag
     }
 
     if ($Target -in @("all", "linux-arm64")) {
         $relayMeta = Resolve-ComponentVersionMeta "relay"
         $relayTag = $relayMeta.VersionTag
-        Build-GoApp "tools/ldq-remote-service" "./cmd/ldq-remote-service" "linux" "arm64" "dist/ldq-remote-relay-$relayTag-linux-arm64" "" "-w -s" $relayTag
+        Build-GoApp "tools/beyondbridge-service" "./cmd/beyondbridge-service" "linux" "arm64" "dist/beyondbridge-relay-$relayTag-linux-arm64" "" "-w -s" $relayTag
     }
 
     if ($Target -in @("all", "android-arm64")) {
@@ -581,7 +581,7 @@ try {
         $clang = Find-AndroidNdkClang
         if (-not $SkipAndroidNdk) {
             if ($clang) {
-                Push-Location (Join-Path $RepoRoot (Resolve-OsPath "tools/ldq-remote-service"))
+                Push-Location (Join-Path $RepoRoot (Resolve-OsPath "tools/beyondbridge-service"))
                 $prevCgo = $env:CGO_ENABLED
                 $prevOS = $env:GOOS
                 $prevArch = $env:GOARCH
@@ -591,9 +591,9 @@ try {
                     $env:GOOS = "android"
                     $env:GOARCH = "arm64"
                     $env:CC = $clang
-                    $jniOut = Join-Path $RepoRoot (Resolve-OsPath "app/src/main/jniLibs/arm64-v8a/libldqtunnel.so")
-                    Invoke-NativeChecked "build libldqtunnel.so (android/arm64 -> $androidTag)" {
-                        & go build -buildmode=c-shared "-ldflags=-s -w -X com.ldq/ldq-tunnel.AppVersion=$androidTag" -o $jniOut ./cmd/androidjni
+                    $jniOut = Join-Path $RepoRoot (Resolve-OsPath "app/src/main/jniLibs/arm64-v8a/libbeyondbridgetunnel.so")
+                    Invoke-NativeChecked "build libbeyondbridgetunnel.so (android/arm64 -> $androidTag)" {
+                        & go build -buildmode=c-shared "-ldflags=-s -w -X com.beyondbridge/beyondbridge-tunnel.AppVersion=$androidTag" -o $jniOut ./cmd/androidjni
                     }
                 } finally {
                     $env:CGO_ENABLED = $prevCgo
@@ -605,7 +605,7 @@ try {
             } elseif ($RequireAndroidNdk) {
                 throw "Android NDK clang (aarch64-linux-android26-clang) not found; configure ANDROID_NDK_HOME or install Android NDK"
             } else {
-                Write-Warning "Android NDK not found; keeping existing libldqtunnel.so"
+                Write-Warning "Android NDK not found; keeping existing libbeyondbridgetunnel.so"
             }
         }
         $gradleTask = if ($AndroidVariant -eq "release") { ":app:assembleRelease" } else { ":app:assembleDebug" }
@@ -613,12 +613,12 @@ try {
         if (-not $OnWindows) {
             & chmod +x $gradleWrapper
         }
-        $prevGradleBuildVer = $env:LDQ_BUILD_VERSION
-        $env:LDQ_BUILD_VERSION = $androidSemVer
+        $prevGradleBuildVer = $env:BEYONDBRIDGE_BUILD_VERSION
+        $env:BEYONDBRIDGE_BUILD_VERSION = $androidSemVer
         try {
             Invoke-NativeChecked "gradle $gradleTask (version=$androidSemVer)" { & $gradleWrapper $gradleTask --no-daemon --console=plain }
         } finally {
-            $env:LDQ_BUILD_VERSION = $prevGradleBuildVer
+            $env:BEYONDBRIDGE_BUILD_VERSION = $prevGradleBuildVer
         }
         $apkDir = Join-Path $RepoRoot (Resolve-OsPath "app/build/outputs/apk/$AndroidVariant")
         $apkCandidates = Get-ChildItem $apkDir -Filter "*.apk" -File -ErrorAction SilentlyContinue | Sort-Object LastWriteTime -Descending
@@ -627,11 +627,11 @@ try {
         }
         $srcApk = $apkCandidates[0]
         $dstName = if ($srcApk.Name -like "*-unsigned.apk") {
-            "beyond-bridge-$androidTag-android-arm64-unsigned.apk"
+            "beyondbridge-$androidTag-android-arm64-unsigned.apk"
         } elseif ($AndroidVariant -eq "debug") {
-            "beyond-bridge-$androidTag-android-arm64-debug.apk"
+            "beyondbridge-$androidTag-android-arm64-debug.apk"
         } else {
-            "beyond-bridge-$androidTag-android-arm64.apk"
+            "beyondbridge-$androidTag-android-arm64.apk"
         }
         $distApk = Join-Path $RepoRoot (Resolve-OsPath "dist/$dstName")
         New-Item -ItemType Directory -Force (Split-Path -Parent $distApk) | Out-Null
@@ -640,9 +640,9 @@ try {
     }
 
     if ($Target -eq "p2p-probe") {
-        Build-GoApp "tools\p2p-probe" "." "windows" "amd64" "dist\p2p-probe\ldq-remote-p2p-probe-$VersionTag-windows-amd64.exe"
-        Build-GoApp "tools\p2p-probe" "." "linux" "amd64" "dist\p2p-probe\ldq-remote-p2p-probe-$VersionTag-linux-amd64"
-        Build-GoApp "tools\p2p-probe" "." "linux" "arm64" "dist\p2p-probe\ldq-remote-p2p-probe-$VersionTag-android-arm64"
+        Build-GoApp "tools\p2p-probe" "." "windows" "amd64" "dist\p2p-probe\beyondbridge-p2p-probe-$VersionTag-windows-amd64.exe"
+        Build-GoApp "tools\p2p-probe" "." "linux" "amd64" "dist\p2p-probe\beyondbridge-p2p-probe-$VersionTag-linux-amd64"
+        Build-GoApp "tools\p2p-probe" "." "linux" "arm64" "dist\p2p-probe\beyondbridge-p2p-probe-$VersionTag-android-arm64"
     }
 
     Write-Host "`n=== Build complete: dist/ ==="

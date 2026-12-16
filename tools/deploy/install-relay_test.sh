@@ -3,17 +3,17 @@ set -eu
 
 SCRIPT_DIR="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)"
 REPO_ROOT="$(CDPATH= cd -- "$SCRIPT_DIR/../.." && pwd)"
-TMP_DIR="$(mktemp -d "${TMPDIR:-/tmp}/ldq-relay-test.XXXXXX")"
+TMP_DIR="$(mktemp -d "${TMPDIR:-/tmp}/beyondbridge-relay-test.XXXXXX")"
 trap 'rm -rf "$TMP_DIR"' EXIT
 
-LDQ_RELAY_SOURCE_ONLY=1
+BEYONDBRIDGE_RELAY_SOURCE_ONLY=1
 # shellcheck source=./install-relay.sh
 . "$REPO_ROOT/tools/deploy/install-relay.sh"
 
 ENV_FILE="$TMP_DIR/relay.env"
 CONFIG_DIR="$TMP_DIR/cfg"
 LOG_DIR="$TMP_DIR/log"
-ENTRY_PATH="$TMP_DIR/ldq-remote-relay-entry"
+ENTRY_PATH="$TMP_DIR/beyondbridge-relay-entry"
 ARGS_OUT="$TMP_DIR/captured.args"
 BIN_PATH="$TMP_DIR/fake-relay-bin"
 SERVICE_USER="root"
@@ -107,10 +107,10 @@ fi
 
 # 6. fetch_release_binary stdout must stay strictly clean (no log_info pollution) & run_install succeeds end-to-end
 INSTALL_DIR="$TMP_DIR/usr-local-bin"
-BIN_PATH="$INSTALL_DIR/ldq-remote-relay"
-ENTRY_PATH="$INSTALL_DIR/ldq-remote-relay-entry"
-CLI_PATH="$INSTALL_DIR/ldq-relay"
-CLI_FALLBACK_LINK="$TMP_DIR/usr-bin/ldq-relay"
+BIN_PATH="$INSTALL_DIR/beyondbridge-relay"
+ENTRY_PATH="$INSTALL_DIR/beyondbridge-relay-entry"
+CLI_PATH="$INSTALL_DIR/beyondbridge-relay"
+CLI_FALLBACK_LINK="$TMP_DIR/usr-bin/beyondbridge-relay"
 SHARE_DIR="$TMP_DIR/usr-local-share-relay"
 MANAGE_SCRIPT_PATH="$SHARE_DIR/install-relay.sh"
 CONFIG_DIR="$TMP_DIR/etc-relay"
@@ -120,10 +120,10 @@ LOG_FILE="$LOG_DIR/relay.log"
 SYSTEMD_RUNTIME_DIR="$TMP_DIR/run-systemd-system"
 SYSTEMD_DIR="$TMP_DIR/etc-systemd-system"
 INIT_D_DIR="$TMP_DIR/etc-init.d"
-SYSCTL_CONF_FILE="$TMP_DIR/etc-sysctl.d/99-ldq-remote-relay.conf"
+SYSCTL_CONF_FILE="$TMP_DIR/etc-sysctl.d/99-beyondbridge-relay.conf"
 mkdir -p "$TMP_DIR/usr-bin" "$SYSTEMD_RUNTIME_DIR" "$SYSTEMD_DIR" "$INIT_D_DIR" "$TMP_DIR/etc-sysctl.d"
 
-MOCK_PAYLOAD="$TMP_DIR/ldq-remote-relay-v0.1.0-linux-amd64"
+MOCK_PAYLOAD="$TMP_DIR/beyondbridge-relay-v0.1.0-linux-amd64"
 cat > "$MOCK_PAYLOAD" <<'EOF'
 #!/bin/sh
 if [ "${1:-}" = "version" ]; then
@@ -140,7 +140,7 @@ cat > "$TMP_DIR/mock-manifest.json" <<EOF
   "relay": {
     "version": "0.1.0",
     "linuxAmd64": {
-      "url": "https://example.invalid/ldq-remote-relay-v0.1.0-linux-amd64",
+      "url": "https://example.invalid/beyondbridge-relay-v0.1.0-linux-amd64",
       "sha256": "${MOCK_SHA}"
     }
   }
@@ -150,7 +150,7 @@ EOF
 http_download() {
   case "$1" in
     *update-manifest.json) cp "$TMP_DIR/mock-manifest.json" "$2" ;;
-    *ldq-remote-relay-v0.1.0-linux-amd64) cp "$MOCK_PAYLOAD" "$2" ;;
+    *beyondbridge-relay-v0.1.0-linux-amd64) cp "$MOCK_PAYLOAD" "$2" ;;
     *install-relay.sh) cp "$SCRIPT_DIR/install-relay.sh" "$2" ;;
     *) return 1 ;;
   esac
@@ -168,7 +168,7 @@ configure_sysctl() { :; }
 fetched_path="$(fetch_release_binary amd64)"
 case "$fetched_path" in
   *"
-"*|*"[ldq-relay]"*)
+"*|*"[beyondbridge-relay]"*)
     echo "FAIL: fetch_release_binary polluted stdout: $fetched_path" >&2
     exit 1
     ;;
@@ -197,7 +197,7 @@ if [ ! -e "$CLI_FALLBACK_LINK" ]; then
 fi
 sh -n "$CLI_PATH"
 
-# 7. Subprocess tests for ldq-relay CLI (status, offline config, mirror persistence, logs, restart, uninstall --purge)
+# 7. Subprocess tests for beyondbridge-relay CLI (status, offline config, mirror persistence, logs, restart, uninstall --purge)
 FAKEBIN="$TMP_DIR/fakebin"
 mkdir -p "$FAKEBIN"
 cat > "$FAKEBIN/id" <<'EOF'
@@ -247,7 +247,7 @@ printf '%s\n' "\$url" >> "${TMP_DIR}/curl_urls.log"
 case "\$url" in
   *install-relay.sh) cp "${SCRIPT_DIR}/install-relay.sh" "\$out" ;;
   *update-manifest.json) cp "${TMP_DIR}/mock-manifest.json" "\$out" ;;
-  *ldq-remote-relay-v0.1.0-linux-amd64) cp "${MOCK_PAYLOAD}" "\$out" ;;
+  *beyondbridge-relay-v0.1.0-linux-amd64) cp "${MOCK_PAYLOAD}" "\$out" ;;
   *) exit 1 ;;
 esac
 EOF
@@ -275,10 +275,10 @@ assert_contains() {
 saved_token="$(awk -F= '$1=="TOKEN"{print $2}' "$ENV_FILE")"
 OLD_PATH="$PATH"
 PATH="${FAKEBIN}:${PATH}"
-export LDQ_RELAY_SYSTEMD_RUNTIME_DIR="$SYSTEMD_RUNTIME_DIR"
-export LDQ_RELAY_SYSTEMD_DIR="$SYSTEMD_DIR"
-export LDQ_RELAY_INIT_D_DIR="$INIT_D_DIR"
-export LDQ_RELAY_SYSCTL_FILE="$SYSCTL_CONF_FILE"
+export BEYONDBRIDGE_RELAY_SYSTEMD_RUNTIME_DIR="$SYSTEMD_RUNTIME_DIR"
+export BEYONDBRIDGE_RELAY_SYSTEMD_DIR="$SYSTEMD_DIR"
+export BEYONDBRIDGE_RELAY_INIT_D_DIR="$INIT_D_DIR"
+export BEYONDBRIDGE_RELAY_SYSCTL_FILE="$SYSCTL_CONF_FILE"
 
 sh "$CLI_PATH" --help | grep -q 'config'
 sh "$CLI_PATH" config --help | grep -q -- '--p2p-only'
@@ -290,7 +290,7 @@ assert_contains "$status_out" "Beyond Bridge Relay"
 
 # Verify real configure_firewall opens both main port and auxiliary NAT probe port (or only main port when off)
 (
-  LDQ_RELAY_SOURCE_ONLY=1
+  BEYONDBRIDGE_RELAY_SOURCE_ONLY=1
   . "$REPO_ROOT/tools/deploy/install-relay.sh"
   SKIP_FIREWALL="0"
   LISTEN_ADDR=":34880"
@@ -302,7 +302,7 @@ assert_contains "$(cat "$TMP_DIR/ufw.log")" "allow 34881/udp"
 
 : > "$TMP_DIR/ufw.log"
 (
-  LDQ_RELAY_SOURCE_ONLY=1
+  BEYONDBRIDGE_RELAY_SOURCE_ONLY=1
   . "$REPO_ROOT/tools/deploy/install-relay.sh"
   SKIP_FIREWALL="0"
   LISTEN_ADDR=":34880"
@@ -321,19 +321,19 @@ assert_contains "$(cat "$ENV_FILE")" "MAX_ROOMS='4096'"
 assert_contains "$(cat "$ENV_FILE")" "MIRROR='https://ghfast.top/'"
 assert_contains "$(cat "$ENV_FILE")" "PROBE_LISTEN='off'"
 if [ "$(awk -F= '$1=="TOKEN"{print $2}' "$ENV_FILE")" != "$saved_token" ]; then
-  echo "FAIL: ldq-relay config overwrote existing TOKEN" >&2
+  echo "FAIL: beyondbridge-relay config overwrote existing TOKEN" >&2
   exit 1
 fi
-if [ ! -f "$SYSTEMD_DIR/ldq-remote-relay.service" ]; then
-  echo "FAIL: expected systemd unit written by ldq-relay config" >&2
+if [ ! -f "$SYSTEMD_DIR/beyondbridge-relay.service" ]; then
+  echo "FAIL: expected systemd unit written by beyondbridge-relay config" >&2
   exit 1
 fi
-assert_contains "$(cat "$TMP_DIR/systemctl.log")" "restart ldq-remote-relay"
+assert_contains "$(cat "$TMP_DIR/systemctl.log")" "restart beyondbridge-relay"
 
 # Verify upgrade reuses persisted MIRROR automatically without passing --mirror
 sh "$CLI_PATH" upgrade >/dev/null
 assert_contains "$(cat "$TMP_DIR/curl_urls.log")" "https://ghfast.top/https://raw.githubusercontent.com/LDQONJ/ldq-remote/main/tools/deploy/install-relay.sh"
-assert_contains "$(cat "$TMP_DIR/curl_urls.log")" "https://ghfast.top/https://github.com/LDQONJ/ldq-remote/releases/download/latest-manifest/update-manifest.json"
+assert_contains "$(cat "$TMP_DIR/curl_urls.log")" "https://ghfast.top/https://github.com/@@COMPATIBILITY_LITERAL_0@@/ldq-remote/releases/download/latest-manifest/update-manifest.json"
 assert_contains "$(cat "$ENV_FILE")" "MIRROR='https://ghfast.top/'"
 
 sh "$CLI_PATH" --no-p2p-only --no-mirror --probe-listen "" >/dev/null
@@ -348,9 +348,9 @@ assert_contains "$logs_out" "mock-journal:"
 sh "$CLI_PATH" uninstall --purge >/dev/null
 rm -f "$CLI_FALLBACK_LINK" 2>/dev/null || true
 PATH="$OLD_PATH"
-if [ -e "$BIN_PATH" ] || [ -e "$CLI_PATH" ] || [ -d "$SHARE_DIR" ] || [ -d "$CONFIG_DIR" ] || [ -e "$SYSTEMD_DIR/ldq-remote-relay.service" ]; then
-  echo "FAIL: ldq-relay uninstall --purge left files behind" >&2
+if [ -e "$BIN_PATH" ] || [ -e "$CLI_PATH" ] || [ -d "$SHARE_DIR" ] || [ -d "$CONFIG_DIR" ] || [ -e "$SYSTEMD_DIR/beyondbridge-relay.service" ]; then
+  echo "FAIL: beyondbridge-relay uninstall --purge left files behind" >&2
   exit 1
 fi
 
-echo "PASS: install-relay.sh P2P-only, capacity tuning & ldq-relay CLI tests succeeded"
+echo "PASS: install-relay.sh P2P-only, capacity tuning & beyondbridge-relay CLI tests succeeded"

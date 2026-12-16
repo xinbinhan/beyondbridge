@@ -1,0 +1,6699 @@
+const appApi = () => window.go?.main?.App;
+
+let currentSnapshot = null;
+let currentClientSnap = null;
+let formDirty = false;
+let toastTimer = null;
+let pairingPollTimer = null;
+let pairingOpen = false;
+let renameTargetFp = "";
+let renameSelectedDeviceType = "";
+let pairRemoteMode = "pin";
+let pairRemoteInFlight = false;
+let editingRemoteProfileId = "";
+let editingRemoteSection = "ALL";
+let detailCardProfileId = "";
+let controlledElapsedTimer = null;
+let reControlledExpanded = true;
+let ddControlledExpanded = true;
+let ddDeleteArmed = false;
+let ddDeleteArmTimer = null;
+let ddConnectInFlight = false;
+let ddFileConnecting = false;
+let ddDetailProbeInFlight = false;
+let ddDetailProbeSeq = 0;
+let kickingSessionId = "";
+let pendingTakeoverConfirmFn = null;
+let pendingStopServiceConfirmFn = null;
+let stopServiceInFlight = false;
+let remoteDetailsExpanded = false;
+let currentRelayPool = [];
+let selectedHostRelayIds = [];
+let selectedPairRelayIds = [];
+let selectedReRelayIds = [];
+let windowVisible = true;
+let pollTimer = null;
+let pollInFlight = false;
+let lastLogRenderText = null;
+let lastNicRenderKey = null;
+let lastClientsRenderKey = null;
+let lastRemoteHostsRenderKey = null;
+let hostProbeInFlight = false;
+let lastHostProbeAtMs = 0;
+let vddGuideErrorText = "";
+let vddGuideTab = "testsigning";
+let vddGuideTabsAllowed = ["testsigning", "f7", "general"];
+let extendOpen = false;
+let extendHeaderCheckInFlight = false;
+let extendStatus = null;
+let extendSubmenuCategory = "";
+let extendOfflineExpanded = false;
+let extendClearCategoryOnce = false;
+let extendMoveWatchTimer = null;
+let extendLastWindowPos = "";
+let currentUpdateStatus = null;
+let updateMirrorInitialized = false;
+let updateAdvancedOpen = false;
+let extendPlacement = (() => {
+  try {
+    return localStorage.getItem("beyondbridge_extend_placement") || "right";
+  } catch {
+    return "right";
+  }
+})();
+
+const EXTEND_REMOTE_CONTROL_BLOCK_MSG = "本机被控中，无法使用无线副屏功能，请断开远控后尝试。";
+
+function isHostRemoteControlled(snap = currentSnapshot, ext = extendStatus) {
+  return Boolean(snap?.remoteControlled || ext?.remoteControlled);
+}
+
+const DEFAULT_WIN_WALLPAPER_URL =
+  "data:image/svg+xml;utf8," +
+  encodeURIComponent(
+    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 180">
+      <defs>
+        <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+          <stop offset="0%" stop-color="#0b1530"/>
+          <stop offset="55%" stop-color="#132b5e"/>
+          <stop offset="100%" stop-color="#0a1020"/>
+        </linearGradient>
+        <radialGradient id="glow1" cx="56%" cy="48%" r="46%">
+          <stop offset="0%" stop-color="#38bdf8" stop-opacity="0.72"/>
+          <stop offset="55%" stop-color="#2563eb" stop-opacity="0.45"/>
+          <stop offset="100%" stop-color="#1e1b4b" stop-opacity="0"/>
+        </radialGradient>
+        <radialGradient id="glow2" cx="44%" cy="56%" r="38%">
+          <stop offset="0%" stop-color="#60a5fa" stop-opacity="0.55"/>
+          <stop offset="100%" stop-color="#1d4ed8" stop-opacity="0"/>
+        </radialGradient>
+      </defs>
+      <rect width="320" height="180" fill="url(#bg)"/>
+      <circle cx="176" cy="86" r="108" fill="url(#glow1)"/>
+      <path d="M95,126 C110,64 164,34 218,58 C246,72 248,112 204,126 C168,137 132,148 95,126 Z" fill="url(#glow2)"/>
+      <path d="M122,118 C134,76 172,54 206,72 C226,84 222,112 188,120 C162,126 142,134 122,118 Z" fill="#93c5fd" fill-opacity="0.24"/>
+      <path d="M148,110 C158,86 184,74 198,88 C208,98 196,114 176,116 C164,117 155,116 148,110 Z" fill="#e0f2fe" fill-opacity="0.28"/>
+    </svg>`
+  );
+
+let editorState = {
+  sessionProtocol: "RDP",
+  transportMode: "P2P_FIRST",
+  fullscreen: true,
+  width: 0,
+  height: 0,
+  scalePercent: 0,
+  streamFps: 60,
+  targetBitrateMbps: 0,
+  preferHevc: true,
+  rdpPort: 3389,
+  streamPort: 34890,
+  tunnelAdvOpen: false,
+};
+
+function showToast(msg, isError = false) {
+  const el = document.getElementById("toast");
+  if (!el) return;
+  el.textContent = msg;
+  el.classList.toggle("toast-error", isError);
+  el.classList.remove("hidden");
+  clearTimeout(toastTimer);
+  const timeoutMs = (isError || String(msg).length > 56) ? 9500 : 3400;
+  toastTimer = setTimeout(() => el.classList.add("hidden"), timeoutMs);
+}
+
+function setDirty(flag) {
+  formDirty = flag;
+  document.getElementById("dirtyBadge")?.classList.toggle("hidden", !flag);
+}
+
+function isRemoteTabActive() {
+  return document.getElementById("tab-remote")?.classList.contains("active");
+}
+
+function isFilesTabActive() {
+  return document.getElementById("tab-files")?.classList.contains("active");
+}
+
+function switchTab(tabName) {
+  const validTabs = ["devices", "remote", "files", "advanced"];
+  let target = validTabs.includes(tabName) ? tabName : "devices";
+  if (target === "files" && typeof fileAvailablePeers !== "undefined" && fileAvailablePeers.length === 0) {
+    target = currentSnapshot?.pipeConnected ? "devices" : "remote";
+  }
+  try {
+    localStorage.setItem("beyondbridge_active_tab", target);
+  } catch {
+    // Ignore storage restriction.
+  }
+  document.querySelectorAll(".nav-btn[data-tab]").forEach((btn) => {
+    btn.classList.toggle("active", btn.dataset.tab === target);
+  });
+  document.querySelectorAll(".tab-panel").forEach((panel) => {
+    panel.classList.toggle("active", panel.id === `tab-${target}`);
+  });
+  if (target !== "devices" && extendOpen) {
+    openExtendPopover(false);
+  }
+  if (target === "remote") {
+    void refreshClientSnapshot();
+    void probeRemoteHosts(true);
+  } else if (target === "files") {
+    void onFilesTabActivated();
+  }
+}
+
+function formatTimeMs(ms) {
+  if (!ms || ms <= 0) return "";
+  const d = new Date(ms);
+  const pad = (n) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
+function formatCountdown(sec) {
+  const s = Math.max(0, Number(sec) || 0);
+  const m = Math.floor(s / 60);
+  const r = s % 60;
+  return `${String(m).padStart(2, "0")}:${String(r).padStart(2, "0")}`;
+}
+
+function renderStatusOverview(snap) {
+  const verEl = document.getElementById("sidebarAppVersion");
+  if (verEl && snap.appVersion) {
+    verEl.textContent = snap.appVersion;
+  }
+  const modeTag = document.getElementById("sidebarModeTag");
+  const svcDot = document.getElementById("svcDot");
+  const svcTag = document.getElementById("svcStateTag");
+
+  const running = snap.serviceRunning;
+  svcDot.className = `dot ${running ? "dot-success" : snap.serviceInstalled ? "dot-danger" : "dot-warn"}`;
+
+  const hostDisplay = snap.hostName || "本机电脑";
+  document.getElementById("hostTitleHeading").textContent = `${hostDisplay} · 配对设备`;
+
+  if (snap.pipeConnected && snap.hostRunning) {
+    modeTag.textContent = "在线";
+    modeTag.className = "tag tag-success";
+    svcTag.textContent = "运行中";
+    svcTag.className = "tag tag-success";
+  } else if (running) {
+    modeTag.textContent = "兼容模式";
+    modeTag.className = "tag tag-warn";
+    svcTag.textContent = "运行中";
+    svcTag.className = "tag tag-success";
+  } else if (snap.serviceInstalled) {
+    modeTag.textContent = "已停止";
+    modeTag.className = "tag tag-danger";
+    svcTag.textContent = "已停止";
+    svcTag.className = "tag tag-danger";
+  } else {
+    modeTag.textContent = "待配置";
+    modeTag.className = "tag tag-warn";
+    svcTag.textContent = "未安装";
+    svcTag.className = "tag tag-warn";
+  }
+
+  const startBtn = document.getElementById("svcStartBtn");
+  const stopBtn = document.getElementById("svcStopBtn");
+  startBtn.textContent = snap.serviceInstalled ? "启动服务" : "安装并启动服务";
+  startBtn.disabled = running || !snap.tunnelExeFound;
+  startBtn.classList.toggle("hidden", running);
+  stopBtn.disabled = !snap.serviceInstalled || !running;
+  stopBtn.classList.toggle("hidden", !snap.serviceInstalled || !running);
+  document.getElementById("restartHostBtn").disabled = !snap.serviceInstalled;
+  document.getElementById("startPairingBtn").disabled = !(snap.pipeConnected && snap.hostRunning);
+
+  document.getElementById("hostShortFp").textContent = snap.hostShortFingerprint || "未生成";
+  document.getElementById("copyHostFpBtn").disabled = !snap.hostFingerprint;
+
+  const isDarwinHost = normalizeHostOSClient(snap.hostOs) === "darwin";
+  const hideBtn = document.getElementById("hideToTrayBtn");
+  if (hideBtn) {
+    hideBtn.textContent = isDarwinHost ? "隐藏到菜单栏" : "隐藏到托盘";
+    hideBtn.title = isDarwinHost ? "隐藏窗口并在顶部菜单栏常驻" : "隐藏到系统托盘";
+  }
+  const fileLocalOsTag = document.getElementById("fileLocalOsTag");
+  if (fileLocalOsTag) {
+    fileLocalOsTag.textContent = isDarwinHost ? "macOS" : "Windows";
+  }
+  document.getElementById("hostLocalRdpPortField")?.classList.toggle("hidden", isDarwinHost);
+  const vddBadge = document.getElementById("metricVddBadge");
+  if (vddBadge) {
+    vddBadge.classList.remove("hidden");
+    vddBadge.textContent = snap.vddInstalled ? "虚拟屏就绪" : "未安装虚拟屏";
+    vddBadge.className = `tag ${snap.vddInstalled ? "tag-success" : "tag-warn tag-clickable"}`;
+    if (isDarwinHost) {
+      vddBadge.title = snap.vddDetail || "macOS 原生虚拟显示 (CGVirtualDisplay) 已就绪，无需额外驱动";
+    } else {
+      vddBadge.title = snap.vddInstalled
+        ? (snap.vddDetail || "虚拟显示器驱动已就绪")
+        : "点击自动安装虚拟显示器驱动";
+    }
+  }
+  document.getElementById("hostVddDivider")?.classList.toggle("hidden", isDarwinHost);
+  document.getElementById("hostVddRow")?.classList.toggle("hidden", isDarwinHost);
+
+  const macPerms = snap.macPermissions || null;
+  const macBadge = document.getElementById("metricMacPermBadge");
+  if (macBadge) {
+    macBadge.classList.toggle("hidden", !isDarwinHost);
+    if (isDarwinHost && macPerms) {
+      const screenOk = Boolean(macPerms.screenRecordingGranted);
+      const axOk = Boolean(macPerms.accessibilityGranted);
+      if (screenOk && axOk) {
+        macBadge.textContent = "控制权限就绪";
+        macBadge.className = "tag tag-success";
+        macBadge.title = "屏幕录制与辅助功能(键鼠控制)权限均已授予";
+      } else {
+        macBadge.textContent = !axOk && !screenOk
+          ? "需授录屏与辅助功能"
+          : !axOk
+            ? "待授辅助功能(键鼠)"
+            : "待授屏幕录制";
+        macBadge.className = "tag tag-warn tag-clickable";
+        macBadge.title = "点击请求授权并打开 系统设置 -> 隐私与安全性";
+      }
+    }
+  }
+  document.getElementById("hostMacPermDivider")?.classList.toggle("hidden", !isDarwinHost);
+  document.getElementById("hostMacPermRow")?.classList.toggle("hidden", !isDarwinHost);
+  const macDetailEl = document.getElementById("macPermSettingsDetail");
+  const upgDaemonBtn = document.getElementById("upgradeMacDaemonBtn");
+  const daemonInstalled = Boolean(macPerms?.systemDaemonInstalled);
+  const daemonNeedsRepair = daemonInstalled && Boolean(macPerms?.systemDaemonNeedsRepair);
+  if (macDetailEl && isDarwinHost && macPerms) {
+    const sText = macPerms.screenRecordingGranted ? "已授权" : "未授权";
+    const aText = macPerms.accessibilityGranted ? "已授权" : "未授权（不授权无法响应键鼠点击）";
+    const daemonText = daemonNeedsRepair
+      ? "系统级 Daemon（需修复会话代理配置）"
+      : daemonInstalled
+        ? "系统级 Daemon（未登录可控）"
+        : "用户级 LaunchAgent（需登录后可控）";
+    const fvText = macPerms.fileVaultEnabled ? " · FileVault 已开启（冷开机需先本地解锁）" : "";
+    macDetailEl.textContent = `屏幕录制：${sText} · 辅助功能：${aText} · 服务模式：${daemonText}${fvText}`;
+  }
+  if (upgDaemonBtn) {
+    upgDaemonBtn.classList.toggle("hidden", !isDarwinHost || (daemonInstalled && !daemonNeedsRepair));
+    upgDaemonBtn.textContent = daemonNeedsRepair ? "修复系统服务 (需授权)" : "启用未登录可控 (系统服务)";
+  }
+
+  document.getElementById("vddSettingsDetail").textContent = snap.vddInstalled
+    ? `已就绪：${snap.vddDetail}`
+    : "未安装（串流自适应分辨率与隐私屏需此驱动）";
+
+  document.getElementById("autostartToggle").checked = Boolean(snap.autostartEnabled);
+  const autoSub = document.getElementById("autostartSubLabel");
+  if (autoSub) {
+    autoSub.textContent = isDarwinHost
+      ? "登录系统后自动在顶部菜单栏托盘运行（不弹出主窗口）"
+      : "开机登录后自动在后台托盘运行（不弹出主窗口）";
+  }
+  const svcAutoToggle = document.getElementById("serviceAutostartToggle");
+  const svcAutoSub = document.getElementById("serviceAutostartSubLabel");
+  if (svcAutoToggle) {
+    svcAutoToggle.disabled = !snap.serviceInstalled;
+    svcAutoToggle.checked = Boolean(snap.serviceAutostart);
+  }
+  if (svcAutoSub) {
+    if (!snap.serviceInstalled) {
+      svcAutoSub.textContent = "尚未安装后台服务，保存并应用下方配置后即可开启";
+    } else if (isDarwinHost) {
+      svcAutoSub.textContent = daemonNeedsRepair
+        ? "检测到系统级会话代理配置需要修复，请点击上方“修复系统服务 (需授权)”"
+        : daemonInstalled
+          ? "已开启系统级 Daemon（开机未登录状态也可连接控制，无需打开控制台）"
+          : "当前为登录态 LaunchAgent（点击上方“启用未登录可控”可升级为开机即在线）";
+    } else {
+      svcAutoSub.textContent = "开启后系统登录时自动在后台启动被控端服务（即使未打开控制台）";
+    }
+  }
+  document.getElementById("logPathLabel").textContent = snap.logPath || "";
+
+  const logBox = document.getElementById("logOutput");
+  const nextLogText = (snap.recentLogs && snap.recentLogs.length > 0)
+    ? snap.recentLogs.join("\n")
+    : "暂无服务日志。";
+  if (nextLogText !== lastLogRenderText) {
+    lastLogRenderText = nextLogText;
+    const nearBottom = logBox.scrollHeight - logBox.scrollTop - logBox.clientHeight < 40;
+    logBox.textContent = nextLogText;
+    if (nearBottom) {
+      logBox.scrollTop = logBox.scrollHeight;
+    }
+  }
+
+  renderClients(snap.authorizedClients || []);
+  if (snap.extendDisplay) {
+    extendStatus = snap.extendDisplay;
+    if (snap.extendDisplay.placement && !snap.extendDisplay.active) {
+      // Keep user's selected placement unless host already holds an active placement.
+    } else if (snap.extendDisplay.active?.options?.placement) {
+      extendPlacement = snap.extendDisplay.active.options.placement;
+    }
+    renderExtendBadge(snap.extendDisplay);
+    if (extendOpen && !isHostRemoteControlled(snap, snap.extendDisplay)) {
+      renderExtendPopover();
+    }
+  }
+  if (extendOpen && isHostRemoteControlled(snap, snap.extendDisplay)) {
+    openExtendPopover(false);
+  }
+  syncFileTransferAvailability();
+}
+
+const PC_EXACT_OEM_NAMES = new Set([
+  "huawei", "lenovo", "asus", "dell", "hp", "acer", "msi", "gigabyte", "razer", "alienware", "pc", "win",
+]);
+const PC_PREFIX_HINTS = [
+  "desktop-", "laptop-", "win-", "win10-", "win11-", "rog-", "rog ",
+];
+const PC_SUBSTRING_HINTS = [
+  "-pc", "_pc", " pc", "-win", "_win", "workstation", "computer",
+  "macbook", "imac", "thinkpad", "surface", "matebook", "magicbook", "legion",
+  "电脑", "台式", "笔记本", "主机", "工作站",
+];
+const TABLET_SUBSTRING_HINTS = ["ipad", "tablet", "matepad", "sm-x", "sm-t", "sm-p", "平板"];
+
+function normalizeDeviceKind(raw) {
+  const s = String(raw || "").trim().toLowerCase();
+  if (s === "pc" || s === "desktop" || s === "windows" || s === "laptop" || s === "computer" || s === "mac") return "pc";
+  if (s === "tablet" || s === "pad") return "tablet";
+  if (s === "mobile" || s === "phone" || s === "android") return "mobile";
+  return "";
+}
+
+function hasDelimitedWord(s, word) {
+  if (s === word) return true;
+  for (const sep of [" ", "-", "_", "/"]) {
+    if (s.startsWith(word + sep) || s.endsWith(sep + word) || s.includes(sep + word + sep)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function inferDeviceKindFromName(name) {
+  const lower = String(name || "").trim().toLowerCase();
+  if (!lower) return "mobile";
+  if (TABLET_SUBSTRING_HINTS.some((h) => lower.includes(h))) return "tablet";
+  if (hasDelimitedWord(lower, "pad") || hasDelimitedWord(lower, "tab")) return "tablet";
+  if (PC_EXACT_OEM_NAMES.has(lower)) return "pc";
+  if (PC_PREFIX_HINTS.some((p) => lower.startsWith(p))) return "pc";
+  if (PC_SUBSTRING_HINTS.some((h) => lower.includes(h))) return "pc";
+  if (hasDelimitedWord(lower, "desktop") || hasDelimitedWord(lower, "laptop")) return "pc";
+  return "mobile";
+}
+
+function resolveClientDeviceKind(item) {
+  return (
+    normalizeDeviceKind(item?.deviceType) ||
+    normalizeDeviceKind(item?.effectiveDeviceType) ||
+    inferDeviceKindFromName(item?.name)
+  );
+}
+
+function deviceSvgIcon(kind = "pc") {
+  const norm = normalizeDeviceKind(kind) || "pc";
+  if (norm === "mobile") {
+    return `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="2" width="14" height="20" rx="2.5"></rect><line x1="12" y1="18" x2="12.01" y2="18"></line></svg>`;
+  }
+  if (norm === "tablet") {
+    return `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2.5"></rect><line x1="17.5" y1="12" x2="17.51" y2="12"></line></svg>`;
+  }
+  return `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="4" width="20" height="14" rx="2"></rect><line x1="8" y1="21" x2="16" y2="21"></line><line x1="12" y1="18" x2="12" y2="21"></line></svg>`;
+}
+
+function renderClients(clients) {
+  const renderKey = JSON.stringify(clients || []);
+  if (renderKey === lastClientsRenderKey) {
+    return;
+  }
+  lastClientsRenderKey = renderKey;
+  document.getElementById("clientCount").textContent = String(clients.length);
+  const listEl = document.getElementById("clientList");
+  listEl.innerHTML = "";
+  if (clients.length === 0) {
+    const empty = document.createElement("div");
+    empty.className = "empty-clients";
+    empty.innerHTML = `
+      <div class="empty-clients-title">暂无已配对设备</div>
+      <div class="muted">点击右上角「+ 添加配对设备」，扫码或输入配对码即可完成绑定。</div>
+    `;
+    listEl.appendChild(empty);
+    return;
+  }
+
+  clients.forEach((item) => {
+    const row = document.createElement("div");
+    row.className = "client-item";
+
+    const leftWrap = document.createElement("div");
+    leftWrap.className = "device-card-left";
+
+    const avatar = document.createElement("div");
+    avatar.className = "device-avatar";
+    avatar.innerHTML = `${deviceSvgIcon(resolveClientDeviceKind(item))}<span class="device-avatar-dot dot-success"></span>`;
+    leftWrap.appendChild(avatar);
+
+    const info = document.createElement("div");
+    info.className = "client-info-col";
+
+    const titleRow = document.createElement("div");
+    titleRow.className = "client-title-row";
+
+    const nameEl = document.createElement("span");
+    nameEl.className = "client-name";
+    nameEl.textContent = item.name ? item.name : `已配对设备 (${item.shortFingerprint})`;
+    titleRow.appendChild(nameEl);
+
+    const fpTag = document.createElement("span");
+    fpTag.className = "tag mono";
+    fpTag.title = item.fingerprint;
+    fpTag.textContent = item.shortFingerprint;
+    titleRow.appendChild(fpTag);
+
+    const meta = document.createElement("div");
+    meta.className = "client-meta";
+
+    const timeParts = [];
+    if (item.pairedAtMs) {
+      timeParts.push(`配对于 ${formatTimeMs(item.pairedAtMs)}`);
+    }
+    if (item.lastSeenMs) {
+      timeParts.push(`最近连接 ${formatTimeMs(item.lastSeenMs)}`);
+    }
+    if (timeParts.length === 0) {
+      timeParts.push(item.source === "static" ? "静态白名单设备" : "已授权可信设备");
+    }
+    const metaText = document.createElement("span");
+    metaText.className = "muted";
+    metaText.textContent = timeParts.join(" · ");
+    meta.appendChild(metaText);
+
+    info.appendChild(titleRow);
+    info.appendChild(meta);
+    leftWrap.appendChild(info);
+
+    const actions = document.createElement("div");
+    actions.className = "btn-row";
+
+    const renameBtn = document.createElement("button");
+    renameBtn.className = "btn btn-xs btn-outline";
+    renameBtn.textContent = "编辑";
+    renameBtn.onclick = () => openRenameModal(item);
+
+    const rmBtn = document.createElement("button");
+    rmBtn.className = "btn btn-xs btn-danger-outline";
+    rmBtn.textContent = "解除配对";
+    rmBtn.onclick = async () => {
+      try {
+        rmBtn.disabled = true;
+        const nextSnap = await appApi().RemoveClient(item.fingerprint);
+        currentSnapshot = nextSnap;
+        syncFormFromSnapshot(nextSnap);
+        renderStatusOverview(nextSnap);
+        showToast(`已解除配对：${item.name || item.shortFingerprint}`);
+      } catch (err) {
+        showToast(`解除失败：${err?.message || err}`, true);
+      } finally {
+        rmBtn.disabled = false;
+      }
+    };
+
+    actions.appendChild(renameBtn);
+    actions.appendChild(rmBtn);
+    row.appendChild(leftWrap);
+    row.appendChild(actions);
+    listEl.appendChild(row);
+  });
+}
+
+function syncRenameTypeChips() {
+  const wrap = document.getElementById("renameDeviceTypeChips");
+  if (!wrap) return;
+  wrap.querySelectorAll(".chip[data-type]").forEach((btn) => {
+    const val = btn.dataset.type || "";
+    btn.classList.toggle("selected", val === renameSelectedDeviceType);
+  });
+}
+
+function openRenameModal(item) {
+  renameTargetFp = item.fingerprint;
+  renameSelectedDeviceType = normalizeDeviceKind(item.deviceType);
+  document.getElementById("renameModalSub").textContent = item.shortFingerprint;
+  const inp = document.getElementById("renameModalInput");
+  inp.value = item.name || "";
+  syncRenameTypeChips();
+  document.getElementById("renameModal").classList.remove("hidden");
+  setTimeout(() => inp.focus(), 30);
+}
+
+function closeRenameModal() {
+  renameTargetFp = "";
+  renameSelectedDeviceType = "";
+  document.getElementById("renameModal").classList.add("hidden");
+}
+
+function openQrZoomModal() {
+  const modal = document.getElementById("qrZoomModal");
+  const src = document.getElementById("pairingQrImg").src;
+  if (!modal || !src) return;
+  document.getElementById("pairingQrZoomImg").src = src;
+  modal.classList.remove("hidden");
+}
+
+function closeQrZoomModal() {
+  const modal = document.getElementById("qrZoomModal");
+  if (modal) modal.classList.add("hidden");
+}
+
+function renderPairingPanel(res) {
+  const card = document.getElementById("pairingCard");
+  const st = res?.status;
+  if (!pairingOpen || !st) {
+    card.classList.add("hidden");
+    closeQrZoomModal();
+    return;
+  }
+  card.classList.remove("hidden");
+
+  const body = document.getElementById("pairingBody");
+  const banner = document.getElementById("pairingSuccessBanner");
+  const dot = document.getElementById("pairingStatusDot");
+  const countdownTag = document.getElementById("pairingCountdownTag");
+  const attemptsTag = document.getElementById("pairingAttemptsTag");
+  const hint = document.getElementById("pairingHintText");
+
+  if (st.consumed) {
+    closeQrZoomModal();
+    body.classList.add("hidden");
+    banner.classList.remove("hidden");
+    dot.className = "dot dot-success";
+    countdownTag.textContent = "已绑定";
+    countdownTag.className = "tag tag-success";
+    document.getElementById("pairingSuccessText").textContent =
+      `✅ 已成功配对并授予连接权限：${st.pairedDeviceName || st.pairedFingerprint}`;
+    stopPairingPolling();
+    setTimeout(() => {
+      pairingOpen = false;
+      card.classList.add("hidden");
+    }, 1800);
+    return;
+  }
+
+  banner.classList.add("hidden");
+  body.classList.remove("hidden");
+
+  const remAttempts = Math.max(0, (st.maxAttempts || 5) - (st.failedAttempts || 0));
+  attemptsTag.textContent = `剩余 ${remAttempts}/${st.maxAttempts || 5} 次机会`;
+
+  if (!st.active) {
+    closeQrZoomModal();
+    dot.className = "dot dot-danger";
+    countdownTag.textContent = "已失效";
+    countdownTag.className = "tag tag-danger";
+    hint.textContent = st.invalidReason || "当前配对码已过期或已作废，请点击「换一组」重新生成";
+    document.getElementById("pairingPinDisplay").textContent = "----- -----";
+    stopPairingPolling();
+    return;
+  }
+
+  dot.className = "dot dot-success";
+  countdownTag.textContent = formatCountdown(st.remainingSec);
+  countdownTag.className = st.remainingSec <= 30 ? "tag tag-warn mono" : "tag tag-success mono";
+  hint.textContent = "打开控制端「BB远控」→ 点击「添加配对电脑」，扫码或输入右侧配对码即可自动配对";
+  const formattedPin = st.formattedPinCode || st.pinCode || "----- -----";
+  document.getElementById("pairingPinDisplay").textContent = formattedPin;
+  const zoomPin = document.getElementById("qrZoomPin");
+  if (zoomPin) zoomPin.textContent = formattedPin;
+  if (res.qrDataUrl) {
+    document.getElementById("pairingQrImg").src = res.qrDataUrl;
+    const zoomImg = document.getElementById("pairingQrZoomImg");
+    if (zoomImg) zoomImg.src = res.qrDataUrl;
+  }
+}
+
+function stopPairingPolling() {
+  if (pairingPollTimer) {
+    clearInterval(pairingPollTimer);
+    pairingPollTimer = null;
+  }
+}
+
+function startPairingPolling() {
+  stopPairingPolling();
+  pairingPollTimer = setInterval(async () => {
+    if (!pairingOpen) {
+      stopPairingPolling();
+      return;
+    }
+    try {
+      const res = await appApi().GetPairingStatus();
+      renderPairingPanel(res);
+      if (res?.snapshot) {
+        currentSnapshot = res.snapshot;
+        syncFormFromSnapshot(res.snapshot);
+        renderStatusOverview(res.snapshot);
+        showToast(`新设备已配对：${res.status?.pairedDeviceName || ""}`);
+      } else if (res?.status?.consumed) {
+        await refreshSnapshot(false);
+      }
+    } catch {
+      // Ignore transient poll glitches.
+    }
+  }, 1000);
+}
+
+function populateNetworkInterfaces(ifaces, selectedIP) {
+  const sel = document.getElementById("cfgBindIP");
+  const val = selectedIP || "auto";
+  const renderKey = `${val}|${JSON.stringify(ifaces || [])}`;
+  if (renderKey === lastNicRenderKey) {
+    if (sel.value !== val) {
+      sel.value = val;
+    }
+    return;
+  }
+  lastNicRenderKey = renderKey;
+  sel.innerHTML = "";
+  const autoOpt = document.createElement("option");
+  autoOpt.value = "auto";
+  autoOpt.textContent = "Auto · 自动选择物理网卡";
+  sel.appendChild(autoOpt);
+
+  (ifaces || []).forEach((iface) => {
+    const opt = document.createElement("option");
+    opt.value = iface.ip;
+    const famTag = iface.family === "v6" ? "[IPv6] " : "[IPv4] ";
+    const suffix = iface.isVirtual ? " [虚拟网卡]" : iface.recommended ? " [推荐]" : "";
+    opt.textContent = `${famTag}${iface.ip} · ${iface.name}${suffix}`;
+    sel.appendChild(opt);
+  });
+
+  if (![...sel.options].some((o) => o.value === val)) {
+    const custom = document.createElement("option");
+    custom.value = val;
+    custom.textContent = `${val} (当前设置)`;
+    sel.appendChild(custom);
+  }
+  sel.value = val;
+}
+
+function splitLegacyServerAddrs(raw) {
+  return String(raw || "")
+    .split(/[,;]+/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+}
+
+function getRelayUsageNames(id) {
+  const names = [];
+  if (selectedHostRelayIds.includes(id)) {
+    names.push("本机被控");
+  }
+  const profs = currentClientSnap?.profiles || [];
+  profs.forEach((p) => {
+    if (Array.isArray(p.relayPoolIds) && p.relayPoolIds.includes(id)) {
+      names.push(p.name || p.tunnelRoom || "未命名设备");
+    }
+  });
+  return names;
+}
+
+function formatCompactPoolAddr(addr) {
+  const clean = String(addr || "").trim();
+  return clean.replace(/:34880$/, "");
+}
+
+function resolveMatchedPoolIDsFromProfile(profile, pool) {
+  if (Array.isArray(profile?.relayPoolIds) && profile.relayPoolIds.length > 0) {
+    const valid = new Set(pool.map((e) => e.id));
+    return profile.relayPoolIds.filter((id) => valid.has(id));
+  }
+  const addrs = [];
+  if (Array.isArray(profile?.relayServers) && profile.relayServers.length > 0) {
+    profile.relayServers.forEach((r) => addrs.push(r.addr));
+  } else if (profile?.tunnelServer) {
+    splitLegacyServerAddrs(profile.tunnelServer).forEach((a) => addrs.push(a));
+  }
+  const byKey = new Map();
+  pool.forEach((e) => {
+    byKey.set(formatCompactPoolAddr(e.addr).toLowerCase(), e.id);
+    byKey.set(String(e.addr || "").trim().toLowerCase(), e.id);
+  });
+  const out = [];
+  addrs.forEach((a) => {
+    const k1 = formatCompactPoolAddr(a).toLowerCase();
+    const k2 = String(a || "").trim().toLowerCase();
+    const id = byKey.get(k1) || byKey.get(k2);
+    if (id && !out.includes(id)) out.push(id);
+  });
+  return out;
+}
+
+function renderRelayChipSelector({ containerId, pool, selectedIds, onToggle, emptyHint }) {
+  const box = document.getElementById(containerId);
+  if (!box) return;
+  box.innerHTML = "";
+  const list = Array.isArray(pool) ? pool : [];
+  if (list.length === 0) {
+    const hint = document.createElement("div");
+    hint.className = "relay-empty-hint";
+    hint.textContent = emptyHint || "中转服务器列表为空，请先在「设置」中添加";
+    box.appendChild(hint);
+    return;
+  }
+  const selectedSet = new Set(Array.isArray(selectedIds) ? selectedIds : []);
+  list.forEach((entry) => {
+    const isSel = selectedSet.has(entry.id);
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = `relay-sel-chip${isSel ? " selected" : ""}`;
+    btn.onclick = () => onToggle(entry.id);
+
+    const chk = document.createElement("span");
+    chk.className = "relay-sel-check";
+    chk.textContent = isSel ? "✓" : "+";
+
+    const nameSpan = document.createElement("span");
+    nameSpan.textContent = entry.name || "未命名";
+
+    btn.appendChild(chk);
+    btn.appendChild(nameSpan);
+    box.appendChild(btn);
+  });
+}
+
+function refreshAllRelaySelectors() {
+  renderRelayChipSelector({
+    containerId: "hostRelayChips",
+    pool: currentRelayPool,
+    selectedIds: selectedHostRelayIds,
+    emptyHint: "暂未添加全局中转节点，点击上方“+”添加后再勾选本机挂载节点",
+    onToggle: (id) => {
+      if (selectedHostRelayIds.includes(id)) {
+        selectedHostRelayIds = selectedHostRelayIds.filter((x) => x !== id);
+      } else {
+        selectedHostRelayIds = [...selectedHostRelayIds, id];
+      }
+      setDirty(true);
+      refreshAllRelaySelectors();
+    },
+  });
+  renderRelayChipSelector({
+    containerId: "pairRelayChips",
+    pool: currentRelayPool,
+    selectedIds: selectedPairRelayIds,
+    emptyHint: "暂未配置全局中转节点，将仅通过局域网自动发现",
+    onToggle: (id) => {
+      if (selectedPairRelayIds.includes(id)) {
+        selectedPairRelayIds = selectedPairRelayIds.filter((x) => x !== id);
+      } else {
+        selectedPairRelayIds = [...selectedPairRelayIds, id];
+      }
+      updatePairServerSummaryHint();
+      refreshAllRelaySelectors();
+    },
+  });
+  renderRelayChipSelector({
+    containerId: "reRelayChips",
+    pool: currentRelayPool,
+    selectedIds: selectedReRelayIds,
+    emptyHint: "暂无可选节点，请点击右上角「管理中转节点」添加",
+    onToggle: (id) => {
+      if (selectedReRelayIds.includes(id)) {
+        selectedReRelayIds = selectedReRelayIds.filter((x) => x !== id);
+      } else {
+        selectedReRelayIds = [...selectedReRelayIds, id];
+      }
+      refreshAllRelaySelectors();
+    },
+  });
+}
+
+function updatePairServerSummaryHint() {
+  const hint = document.getElementById("pairServerSummaryHint");
+  if (!hint) return;
+  const byId = new Map(currentRelayPool.map((e) => [e.id, e]));
+  const pickedNames = selectedPairRelayIds.map((id) => byId.get(id)?.name).filter(Boolean);
+  const extra = document.getElementById("pairServerInput")?.value?.trim() || "";
+  if (pickedNames.length > 0) {
+    hint.textContent = extra ? `${pickedNames.join("、")} + 临时` : `已选：${pickedNames.join("、")}`;
+  } else if (extra) {
+    hint.textContent = extra;
+  } else {
+    hint.textContent = "仅局域网自动发现";
+  }
+}
+
+function createRelayPoolManager({ listId, addBtnId, syncBtnId }) {
+  let poolRows = [];
+  let pendingConfirmDeleteId = "";
+  let syncingFreeNodes = false;
+
+  const getListEl = () => document.getElementById(listId);
+
+  const syncFromPool = (pool, force = false) => {
+    const clean = Array.isArray(pool) ? pool : [];
+    if (!force && hasPendingEdits()) return;
+    pendingConfirmDeleteId = "";
+    poolRows = clean.map((e) => ({
+      id: e.id,
+      name: String(e.name || ""),
+      addr: String(e.addr || ""),
+      token: String(e.token || ""),
+      tokenConfigured: Boolean(e.tokenConfigured || String(e.token || "").trim() !== ""),
+      presetKey: String(e.presetKey || ""),
+      p2pOnly: Boolean(e.p2pOnly),
+      editing: false,
+      draftName: String(e.name || ""),
+      draftAddr: String(e.addr || ""),
+      draftToken: String(e.token || ""),
+      draftTokenDirty: false,
+      busy: false,
+    }));
+    render();
+  };
+
+  const hasPendingEdits = () => poolRows.some((r) => r.editing);
+
+  const render = (focusIdx = -1) => {
+    const listEl = getListEl();
+    if (!listEl) return;
+    listEl.innerHTML = "";
+    if (poolRows.length === 0) {
+      const hint = document.createElement("div");
+      hint.className = "relay-empty-hint";
+      hint.textContent = "暂未添加中转节点，点击右上角 + 添加常用节点";
+      listEl.appendChild(hint);
+      return;
+    }
+
+    let nameInputToFocus = null;
+    poolRows.forEach((row, idx) => {
+      if (row.editing) {
+        const wrap = document.createElement("div");
+        wrap.className = "relay-edit-row";
+
+        const inputs = document.createElement("div");
+        inputs.className = "relay-edit-inputs";
+
+        const nameInp = document.createElement("input");
+        nameInp.type = "text";
+        nameInp.maxLength = 32;
+        nameInp.placeholder = "名称标签（如 广州节点）";
+        nameInp.value = row.draftName;
+        nameInp.oninput = (ev) => { row.draftName = ev.target.value; };
+
+        const addrInp = document.createElement("input");
+        addrInp.type = "text";
+        addrInp.className = "mono-small";
+        addrInp.placeholder = "地址（如 relay.example.com:34880）";
+        addrInp.value = row.draftAddr;
+        addrInp.oninput = (ev) => { row.draftAddr = ev.target.value; };
+
+        const tokInp = document.createElement("input");
+        tokInp.type = "password";
+        tokInp.placeholder = (row.tokenConfigured && !row.draftTokenDirty)
+          ? "已设密钥（留空不变）"
+          : "服务端密钥（无鉴权留空）";
+        tokInp.value = row.draftToken;
+        tokInp.oninput = (ev) => {
+          row.draftToken = ev.target.value;
+          row.draftTokenDirty = true;
+          row.tokenConfigured = false;
+        };
+
+        const submitRow = async () => {
+          if (row.busy) return;
+          const cleanName = String(row.draftName || "").trim();
+          const cleanAddr = String(row.draftAddr || "").trim();
+          if (!cleanName) {
+            showToast("请填写中转节点名称标签", true);
+            nameInp.focus();
+            return;
+          }
+          if (!cleanAddr) {
+            showToast("请填写中转服务器地址", true);
+            addrInp.focus();
+            return;
+          }
+          const api = appApi();
+          if (!api?.SaveRelayPoolEntry) return;
+          row.busy = true;
+          okBtn.disabled = true;
+          try {
+            const res = await api.SaveRelayPoolEntry({
+              id: row.id || "",
+              name: cleanName,
+              addr: cleanAddr,
+              token: row.draftToken,
+              keepOldToken: !row.draftTokenDirty && Boolean(row.tokenConfigured || row.token),
+            });
+            row.editing = false;
+            currentRelayPool = res.relayPool || [];
+            if (res.clientSnapshot) {
+              currentClientSnap = res.clientSnapshot;
+              renderRemoteClientUI(res.clientSnapshot);
+            }
+            syncFromPool(currentRelayPool);
+            refreshAllRelaySelectors();
+            if (res.hostSyncPending) {
+              setDirty(true);
+              showToast(`已保存「${cleanName}」；该节点正用于本机被控，请点击「保存并应用到服务」同步到服务`);
+            } else {
+              showToast(`已保存中转节点：${cleanName}`);
+            }
+          } catch (err) {
+            showToast(`保存节点失败：${err?.message || err}`, true);
+          } finally {
+            row.busy = false;
+            okBtn.disabled = false;
+          }
+        };
+
+        [nameInp, addrInp, tokInp].forEach((inp) => {
+          inp.addEventListener("keydown", (ev) => {
+            if (ev.key === "Enter") {
+              ev.preventDefault();
+              void submitRow();
+            }
+          });
+        });
+
+        inputs.appendChild(nameInp);
+        inputs.appendChild(addrInp);
+        inputs.appendChild(tokInp);
+
+        const actions = document.createElement("div");
+        actions.className = "relay-row-actions";
+
+        const okBtn = document.createElement("button");
+        okBtn.type = "button";
+        okBtn.className = "btn btn-xs btn-primary";
+        okBtn.textContent = "确认";
+        okBtn.onclick = () => { void submitRow(); };
+
+        const delBtn = document.createElement("button");
+        delBtn.type = "button";
+        delBtn.className = "btn btn-xs btn-danger-outline";
+        delBtn.textContent = row.id ? "取消" : "删除";
+        delBtn.onclick = () => {
+          if (!row.id) {
+            poolRows.splice(idx, 1);
+            render();
+          } else {
+            row.editing = false;
+            row.draftName = row.name;
+            row.draftAddr = row.addr;
+            row.draftToken = row.token;
+            row.draftTokenDirty = false;
+            render();
+          }
+        };
+
+        actions.appendChild(okBtn);
+        actions.appendChild(delBtn);
+        wrap.appendChild(inputs);
+        wrap.appendChild(actions);
+        listEl.appendChild(wrap);
+        if (idx === focusIdx) {
+          nameInputToFocus = nameInp;
+        }
+      } else {
+        const wrap = document.createElement("div");
+        wrap.className = "relay-item-row";
+
+        const infoCol = document.createElement("div");
+        infoCol.style.minWidth = "0";
+        infoCol.style.flex = "1";
+
+        const info = document.createElement("div");
+        info.className = "relay-item-info";
+
+        const nameSpan = document.createElement("span");
+        nameSpan.className = "relay-item-name";
+        nameSpan.textContent = row.name;
+
+        const addrSpan = document.createElement("span");
+        addrSpan.className = "relay-item-addr mono-small";
+        addrSpan.textContent = row.addr;
+
+        const tokTag = document.createElement("span");
+        const hasTok = Boolean((row.token && row.token.trim()) || row.tokenConfigured);
+        tokTag.className = `tag ${hasTok ? "tag-success" : ""}`;
+        tokTag.textContent = hasTok ? "已设密钥" : "无密钥";
+
+        info.appendChild(nameSpan);
+        info.appendChild(addrSpan);
+        info.appendChild(tokTag);
+        if (row.p2pOnly) {
+          const p2pTag = document.createElement("span");
+          p2pTag.className = "tag";
+          p2pTag.textContent = "仅P2P";
+          info.appendChild(p2pTag);
+        }
+        infoCol.appendChild(info);
+
+        const isConfirming = pendingConfirmDeleteId === row.id;
+        if (isConfirming) {
+          const usages = getRelayUsageNames(row.id);
+          const warn = document.createElement("div");
+          warn.className = "relay-warn-inline";
+          warn.textContent = usages.length > 0
+            ? `正被「${usages.join("、")}」使用，再次点击确认将删除并解除关联`
+            : "再次点击「确认删除」移除此节点";
+          infoCol.appendChild(warn);
+        }
+
+        const actions = document.createElement("div");
+        actions.className = "relay-row-actions";
+
+        const editBtn = document.createElement("button");
+        editBtn.type = "button";
+        editBtn.className = "btn btn-xs btn-outline";
+        editBtn.textContent = "编辑";
+        editBtn.onclick = () => {
+          pendingConfirmDeleteId = "";
+          row.editing = true;
+          row.draftName = row.name;
+          row.draftAddr = row.addr;
+          row.draftToken = row.token;
+          row.draftTokenDirty = false;
+          render(idx);
+        };
+
+        const delBtn = document.createElement("button");
+        delBtn.type = "button";
+        delBtn.className = "btn btn-xs btn-danger-outline";
+        delBtn.textContent = isConfirming ? "确认删除" : "删除";
+        delBtn.onclick = async () => {
+          if (pendingConfirmDeleteId !== row.id) {
+            pendingConfirmDeleteId = row.id;
+            render();
+            return;
+          }
+          const api = appApi();
+          if (!api?.DeleteRelayPoolEntry) return;
+          delBtn.disabled = true;
+          try {
+            const res = await api.DeleteRelayPoolEntry(row.id);
+            pendingConfirmDeleteId = "";
+            currentRelayPool = res.relayPool || [];
+            selectedHostRelayIds = selectedHostRelayIds.filter((x) => x !== row.id);
+            selectedPairRelayIds = selectedPairRelayIds.filter((x) => x !== row.id);
+            selectedReRelayIds = selectedReRelayIds.filter((x) => x !== row.id);
+            if (res.clientSnapshot) {
+              currentClientSnap = res.clientSnapshot;
+              renderRemoteClientUI(res.clientSnapshot);
+            }
+            syncFromPool(currentRelayPool);
+            refreshAllRelaySelectors();
+            if (res.hostSyncPending) {
+              setDirty(true);
+              showToast("已删除节点；请点击「保存并应用到服务」同步本机被控配置");
+            } else {
+              showToast(`已删除中转节点：${row.name}`);
+            }
+          } catch (err) {
+            showToast(`删除节点失败：${err?.message || err}`, true);
+          } finally {
+            delBtn.disabled = false;
+          }
+        };
+
+        actions.appendChild(editBtn);
+        actions.appendChild(delBtn);
+        wrap.appendChild(infoCol);
+        wrap.appendChild(actions);
+        listEl.appendChild(wrap);
+      }
+    });
+
+    if (nameInputToFocus) {
+      setTimeout(() => nameInputToFocus.focus(), 10);
+    }
+  };
+
+  const addDraftRow = () => {
+    pendingConfirmDeleteId = "";
+    poolRows.push({
+      id: "",
+      name: "",
+      addr: "",
+      token: "",
+      tokenConfigured: false,
+      presetKey: "",
+      p2pOnly: false,
+      editing: true,
+      draftName: "",
+      draftAddr: "",
+      draftToken: "",
+      draftTokenDirty: false,
+      busy: false,
+    });
+    render(poolRows.length - 1);
+  };
+
+  const syncFreeNodes = async () => {
+    if (syncingFreeNodes) return;
+    const api = appApi();
+    if (!api?.SyncFreeP2PNodes) return;
+    const syncBtn = syncBtnId ? document.getElementById(syncBtnId) : null;
+    syncingFreeNodes = true;
+    if (syncBtn) {
+      syncBtn.disabled = true;
+      syncBtn.textContent = "同步中...";
+    }
+    try {
+      const res = await api.SyncFreeP2PNodes();
+      currentRelayPool = res.relayPool || [];
+      if (Array.isArray(res.hostRelayPoolIds)) {
+        selectedHostRelayIds = [...res.hostRelayPoolIds];
+      }
+      if (Array.isArray(res.defaultPairRelayIds)) {
+        selectedPairRelayIds = [...res.defaultPairRelayIds];
+      }
+      if (res.clientSnapshot) {
+        currentClientSnap = res.clientSnapshot;
+        renderRemoteClientUI(res.clientSnapshot);
+      }
+      syncFromPool(currentRelayPool, true);
+      refreshAllRelaySelectors();
+      if (res.hostSyncPending) {
+        setDirty(true);
+      }
+      showToast(res.message || "已同步 公共免费 P2P 节点");
+    } catch (err) {
+      showToast(`同步失败：${err?.message || err}`, true);
+    } finally {
+      syncingFreeNodes = false;
+      if (syncBtn) {
+        syncBtn.disabled = false;
+        syncBtn.textContent = "同步公共免费P2P节点";
+      }
+    }
+  };
+
+  const wire = () => {
+    const addBtn = document.getElementById(addBtnId);
+    if (addBtn) {
+      addBtn.onclick = addDraftRow;
+    }
+    const syncBtn = syncBtnId ? document.getElementById(syncBtnId) : null;
+    if (syncBtn) {
+      syncBtn.onclick = () => { void syncFreeNodes(); };
+    }
+  };
+
+  return { wire, syncFromPool, hasPendingEdits, addDraftRow };
+}
+
+const relayPoolEditor = createRelayPoolManager({
+  listId: "relayPoolList",
+  addBtnId: "poolAddBtn",
+  syncBtnId: "poolSyncFreeP2PBtn",
+});
+
+function syncFormFromSnapshot(snap) {
+  const cfg = snap.config || {};
+  document.getElementById("cfgRoom").value = cfg.room || "";
+  const tokInp = document.getElementById("cfgToken");
+  tokInp.value = cfg.token || "";
+  tokInp.placeholder = (snap.secretsRedacted && snap.tokenConfigured && !cfg.token)
+    ? "已配置，留空保持不变"
+    : "自动配对同步，建议 16 位以上";
+  if (Array.isArray(snap.relayPool)) {
+    currentRelayPool = snap.relayPool;
+    relayPoolEditor.syncFromPool(currentRelayPool);
+  }
+  selectedHostRelayIds = Array.isArray(snap.hostRelayPoolIds) ? [...snap.hostRelayPoolIds] : [];
+  if (selectedPairRelayIds.length === 0 && Array.isArray(snap.defaultPairRelayIds)) {
+    selectedPairRelayIds = [...snap.defaultPairRelayIds];
+  }
+  refreshAllRelaySelectors();
+  populateNetworkInterfaces(snap.networkInterfaces, cfg.bindIP || "auto");
+  document.getElementById("cfgStateDir").value = cfg.stateDir || snap.stateDir || "";
+  document.getElementById("cfgTargetAddr").value = cfg.targetAddr || "127.0.0.1:3389";
+  document.getElementById("cfgStreamTargetAddr").value = cfg.streamTargetAddr || "127.0.0.1:34890";
+  document.getElementById("cfgDelayedAutoStart").checked = Boolean(cfg.delayedAutoStart);
+  setDirty(Boolean(snap.hostSyncPending));
+}
+
+function collectConfigFromForm() {
+  if (selectedHostRelayIds.length === 0) {
+    showToast("请至少在本机被控配置中勾选一个中转节点", true);
+    return null;
+  }
+  const base = currentSnapshot?.config || {};
+  const byId = new Map(currentRelayPool.map((e) => [e.id, e]));
+  const picked = selectedHostRelayIds
+    .map((id) => byId.get(id))
+    .filter(Boolean)
+    .map((e) => ({
+      name: e.name || "",
+      addr: e.addr,
+      token: e.token || "",
+      tokenConfigured: Boolean(e.tokenConfigured && !String(e.token || "").trim()),
+    }));
+  const toks = picked.map((e) => e.token || "");
+  const uniformTok = picked.length > 0 && toks.every((t) => t === toks[0]) ? toks[0] : "";
+  return {
+    ...base,
+    serverAddr: picked.map((e) => e.addr).join(","),
+    relayServers: picked,
+    room: document.getElementById("cfgRoom").value.trim(),
+    token: document.getElementById("cfgToken").value,
+    serverToken: uniformTok,
+    bindIP: document.getElementById("cfgBindIP").value || "auto",
+    stateDir: document.getElementById("cfgStateDir").value.trim(),
+    targetAddr: document.getElementById("cfgTargetAddr").value.trim() || "127.0.0.1:3389",
+    streamTargetAddr: document.getElementById("cfgStreamTargetAddr").value.trim() || "127.0.0.1:34890",
+    useUPnP: true,
+    disableAutoStreamer: false,
+    delayedAutoStart: document.getElementById("cfgDelayedAutoStart").checked,
+    strictMTLS: true,
+    autoPinClients: false,
+  };
+}
+
+async function applySettings(btn) {
+  const api = appApi();
+  if (!api) return;
+  const cfgPayload = collectConfigFromForm();
+  if (!cfgPayload) return;
+  try {
+    btn.disabled = true;
+    const res = api.ApplyServiceConfigWithPool
+      ? await api.ApplyServiceConfigWithPool(cfgPayload, selectedHostRelayIds)
+      : await api.ApplyConfig(cfgPayload);
+    currentSnapshot = res.snapshot;
+    syncFormFromSnapshot(res.snapshot);
+    renderStatusOverview(res.snapshot);
+    showToast(res.message || "已应用到后台服务");
+  } catch (err) {
+    showToast(`应用失败：${err?.message || err}`, true);
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+async function refreshSnapshot(forceFull = false) {
+  const api = appApi();
+  if (!api) return;
+  try {
+    const snap = forceFull ? await api.RefreshDashboardFull() : await api.GetDashboard();
+    const firstLoad = !currentSnapshot;
+    currentSnapshot = snap;
+    if (Array.isArray(snap.relayPool) && !relayPoolEditor.hasPendingEdits()) {
+      currentRelayPool = snap.relayPool;
+      relayPoolEditor.syncFromPool(currentRelayPool);
+    }
+    if (firstLoad || (!formDirty && !relayPoolEditor.hasPendingEdits())) {
+      syncFormFromSnapshot(snap);
+    } else {
+      refreshAllRelaySelectors();
+    }
+    renderStatusOverview(snap);
+  } catch (err) {
+    if (!currentSnapshot) {
+      showToast(`读取状态失败：${err?.message || err}`, true);
+    }
+  }
+}
+
+async function triggerStartPairing(btn) {
+  const api = appApi();
+  if (!api) return;
+  try {
+    btn.disabled = true;
+    const res = await api.StartPairing();
+    pairingOpen = true;
+    renderPairingPanel(res);
+    startPairingPolling();
+  } catch (err) {
+    showToast(`开启配对失败：${err?.message || err}`, true);
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+function wireEvents() {
+  document.querySelectorAll(".nav-btn[data-tab]").forEach((btn) => {
+    btn.addEventListener("click", () => switchTab(btn.dataset.tab));
+  });
+  wireExtendEvents();
+  wireUpdateEvents();
+  wireFileTransferEvents();
+  wireThemeEvents();
+  wireEditContextMenu();
+
+  const formIds = [
+    "cfgRoom", "cfgToken", "cfgBindIP",
+    "cfgTargetAddr", "cfgStreamTargetAddr", "cfgDelayedAutoStart",
+  ];
+  relayPoolEditor.wire();
+  formIds.forEach((id) => {
+    const el = document.getElementById(id);
+    if (el) {
+      el.addEventListener("input", () => setDirty(true));
+      el.addEventListener("change", () => setDirty(true));
+    }
+  });
+
+  document.getElementById("refreshBtn").onclick = () => refreshSnapshot(true);
+  document.getElementById("hideToTrayBtn").onclick = () => appApi().HideToTray();
+
+  document.getElementById("startPairingBtn").onclick = (e) => triggerStartPairing(e.currentTarget);
+  document.getElementById("refreshPairingBtn").onclick = (e) => triggerStartPairing(e.currentTarget);
+  document.getElementById("cancelPairingBtn").onclick = async () => {
+    pairingOpen = false;
+    stopPairingPolling();
+    document.getElementById("pairingCard").classList.add("hidden");
+    try {
+      await appApi().CancelPairing();
+    } catch {
+      // Best-effort cancel.
+    }
+  };
+  document.getElementById("copyPinBtn").onclick = async () => {
+    const pin = document.getElementById("pairingPinDisplay").textContent.replace(/\s+/g, "");
+    if (!pin || !/[0-9A-Za-z]/.test(pin)) return;
+    await appApi().CopyText(pin);
+    showToast("已复制配对码");
+  };
+  document.getElementById("pairingQrBtn").onclick = openQrZoomModal;
+  document.getElementById("zoomQrBtn").onclick = openQrZoomModal;
+  document.getElementById("qrZoomCloseBtn").onclick = closeQrZoomModal;
+  document.getElementById("qrZoomModal").onclick = (ev) => {
+    if (ev.target === ev.currentTarget) closeQrZoomModal();
+  };
+  document.addEventListener("keydown", (ev) => {
+    if (ev.key === "Escape") {
+      closeQrZoomModal();
+    }
+  });
+
+  document.getElementById("renameDeviceTypeChips")?.addEventListener("click", (ev) => {
+    const btn = ev.target.closest(".chip[data-type]");
+    if (!btn) return;
+    renameSelectedDeviceType = btn.dataset.type || "";
+    syncRenameTypeChips();
+  });
+
+  document.getElementById("renameCancelBtn").onclick = closeRenameModal;
+  document.getElementById("renameConfirmBtn").onclick = async () => {
+    const newName = document.getElementById("renameModalInput").value.trim();
+    if (!renameTargetFp || !newName) {
+      showToast("请输入设备名称", true);
+      return;
+    }
+    try {
+      const api = appApi();
+      const snap = typeof api.UpdateClientMeta === "function"
+        ? await api.UpdateClientMeta(renameTargetFp, newName, renameSelectedDeviceType)
+        : await api.RenameClient(renameTargetFp, newName);
+      currentSnapshot = snap;
+      syncFormFromSnapshot(snap);
+      renderStatusOverview(snap);
+      closeRenameModal();
+      showToast(`已保存设备设置：${newName}`);
+    } catch (err) {
+      showToast(`保存失败：${err?.message || err}`, true);
+    }
+  };
+  document.getElementById("renameModalInput").addEventListener("keydown", (ev) => {
+    if (ev.key === "Enter") {
+      document.getElementById("renameConfirmBtn").click();
+    } else if (ev.key === "Escape") {
+      closeRenameModal();
+    }
+  });
+
+  document.getElementById("copyHostFpBtn").onclick = async () => {
+    if (!currentSnapshot?.hostFingerprint) return;
+    await appApi().CopyText(currentSnapshot.hostFingerprint);
+    showToast("已复制主机证书指纹");
+  };
+
+  document.getElementById("toggleTokenBtn").onclick = (e) => {
+    const inp = document.getElementById("cfgToken");
+    const show = inp.type === "password";
+    inp.type = show ? "text" : "password";
+    e.currentTarget.textContent = show ? "隐藏" : "显示";
+  };
+
+  document.getElementById("genTokenBtn").onclick = async () => {
+    const tok = await appApi().GenerateRandomToken();
+    const inp = document.getElementById("cfgToken");
+    inp.type = "text";
+    document.getElementById("toggleTokenBtn").textContent = "隐藏";
+    inp.value = tok;
+    setDirty(true);
+  };
+
+  document.getElementById("resetCfgBtn").onclick = () => {
+    if (currentSnapshot) {
+      syncFormFromSnapshot(currentSnapshot);
+      showToast("已还原为服务当前配置");
+    }
+  };
+
+  document.getElementById("applyCfgBtn").onclick = (e) => applySettings(e.currentTarget);
+
+  document.getElementById("restartHostBtn").onclick = async (e) => {
+    const btn = e.currentTarget;
+    try {
+      btn.disabled = true;
+      const snap = await appApi().ControlService("restart_host");
+      currentSnapshot = snap;
+      renderStatusOverview(snap);
+      showToast("已触发后台服务重载");
+    } catch (err) {
+      showToast(`重载失败：${err?.message || err}`, true);
+    } finally {
+      btn.disabled = false;
+    }
+  };
+
+  document.getElementById("svcStartBtn").onclick = async (e) => {
+    const btn = e.currentTarget;
+    if (!currentSnapshot) return;
+    if (!currentSnapshot.serviceInstalled) {
+      await applySettings(btn);
+      return;
+    }
+    try {
+      btn.disabled = true;
+      const snap = await appApi().ControlService("start");
+      currentSnapshot = snap;
+      renderStatusOverview(snap);
+      showToast("后台服务已启动");
+    } catch (err) {
+      showToast(`启动失败：${err?.message || err}`, true);
+    } finally {
+      btn.disabled = false;
+    }
+  };
+
+  async function executeStopService() {
+    const btn = document.getElementById("svcStopBtn");
+    if (!btn || stopServiceInFlight) return;
+    stopServiceInFlight = true;
+    btn.disabled = true;
+    try {
+      const snap = await appApi().ControlService("stop");
+      currentSnapshot = snap;
+      renderStatusOverview(snap);
+      showToast("后台服务已停止");
+    } catch (err) {
+      showToast(`停止失败：${err?.message || err}`, true);
+    } finally {
+      stopServiceInFlight = false;
+      btn.disabled = false;
+    }
+  }
+
+  document.getElementById("svcStopBtn").onclick = (e) => {
+    const btn = e.currentTarget;
+    if (!btn || btn.disabled || stopServiceInFlight) return;
+    openStopServiceConfirmModal(executeStopService);
+  };
+
+  document.getElementById("stopServiceCancelBtn")?.addEventListener("click", closeStopServiceConfirmModal);
+  document.getElementById("stopServiceProceedBtn")?.addEventListener("click", () => {
+    const fn = pendingStopServiceConfirmFn;
+    closeStopServiceConfirmModal();
+    if (fn) void fn();
+  });
+  document.getElementById("stopServiceConfirmModal")?.addEventListener("click", (ev) => {
+    if (ev.target === ev.currentTarget) {
+      closeStopServiceConfirmModal();
+    }
+  });
+
+  function isVddRebootMessage(msg) {
+    const lower = String(msg || "").toLowerCase();
+    return (
+      lower.includes("需要重启") ||
+      lower.includes("重启电脑") ||
+      lower.includes("reboot is required") ||
+      lower.includes("no reboot pending") ||
+      lower.includes("reboot pending") ||
+      lower.includes("needrestart") ||
+      lower.includes(" 3010") ||
+      lower.includes("(3010")
+    );
+  }
+
+  function buildVddGuideData(errMsg) {
+    const svcExe = (currentSnapshot?.tunnelExePath || "beyondbridge-service.exe").replace(/"/g, "");
+    const arch = String(currentSnapshot?.hostArch || "").toLowerCase();
+    const lower = String(errMsg || "").toLowerCase();
+    const isRebootErr = isVddRebootMessage(errMsg);
+    const isSigErr =
+      lower.includes("0xe0000243") ||
+      lower.includes("3758096963") ||
+      lower.includes("0x800b0109") ||
+      lower.includes("强制签名") ||
+      lower.includes("not established as trusted") ||
+      lower.includes("code integrity") ||
+      lower.includes("authenticode");
+    const isPermErr =
+      lower.includes("管理员") ||
+      lower.includes("拒绝") ||
+      lower.includes("access is denied") ||
+      lower.includes("privilege");
+    const isArm64 = arch === "arm64" || isSigErr || lower.includes("mttvdd") || lower.includes("arm64");
+
+    let subtitle = "请参考下方完整步骤完成系统准备后点击「重试安装」。";
+    if (isRebootErr) {
+      subtitle = "虚拟显示器驱动或设备节点变更已写入系统，Windows 要求重启电脑完成设备初始化（Windows AMD64 使用官方签名，无需开启测试模式）。";
+    } else if (isSigErr) {
+      subtitle = "Windows 11 ARM64 默认开启驱动强制签名，拦截了开源 MttVDD 入库（0xE0000243）；按下方步骤临时放行并入库后即可恢复正常启动长期使用。";
+    } else if (isPermErr) {
+      subtitle = "安装虚拟显示驱动需要管理员权限写入系统 DriverStore、证书存储与设备树。";
+    } else if (isArm64) {
+      subtitle = "若为全新 ARM64 系统首次安装开源 MttVDD，可能需要先临时开启测试签名模式或通过 F7 禁用强制签名后完成驱动入库。";
+    }
+
+    const prepCmds = [
+      'reg add "HKLM\\SYSTEM\\CurrentControlSet\\Control\\DeviceGuard\\Scenarios\\HypervisorEnforcedCodeIntegrity" /v "Enabled" /t REG_DWORD /d 0 /f',
+      'reg add "HKLM\\SYSTEM\\CurrentControlSet\\Control\\CI\\Config" /v "VulnerableDriverBlocklistEnable" /t REG_DWORD /d 0 /f',
+      "bcdedit /set nointegritychecks on",
+      "bcdedit /set testsigning on",
+      "shutdown /r /t 0",
+    ].join("\r\n");
+    const installCmd = svcExe.includes(" ") ? `& "${svcExe}" vdd install` : `${svcExe} vdd install`;
+    const restoreCmds = ["bcdedit /set testsigning off", "shutdown /r /t 0"].join("\r\n");
+
+    const sections = {
+      reboot: [
+        {
+          title: "第 1 步：保存当前工作并重启一次 Windows",
+          desc: "当系统刚卸载过旧版虚拟屏或显示适配器驱动尚未释放时，Windows 会锁住同一设备直到重启完成后重新挂载。",
+          cmd: "shutdown /r /t 5",
+          copyLabel: "复制重启命令",
+        },
+        {
+          title: "第 2 步：重启回桌面后确认虚拟屏状态",
+          desc: "重启上线后打开 BB远控，多数情况下虚拟屏已自动变为「虚拟屏就绪」；若仍提示未就绪，再点击一次「安装 / 修复驱动」即可。",
+        },
+      ],
+      testsigning: [
+        {
+          title: "第 1 步：开启测试签名并放行策略（管理员 PowerShell，会立即重启）",
+          desc: "在被控机以管理员身份打开 PowerShell（或 SSH 终端）粘贴运行以下全部命令。\n说明：前 3 条用于关闭内存完整性/拦截列表及引导完整性校验；若提示「该值受安全引导策略保护」，说明设备开启了 Secure Boot，请切到上方「方式二：启动设置 F7」。",
+          cmd: prepCmds,
+          copyLabel: "复制第 1 步命令",
+        },
+        {
+          title: "第 2 步：重启回桌面后执行驱动安装",
+          desc: "电脑重启上线后（SSH 与后台服务会自动启动），点本弹窗右下角「重试安装」（或高级设置里的「安装 / 修复驱动」），也可运行下方命令；程序会自动导入发布者证书并绑定唯一虚拟屏。",
+          cmd: installCmd,
+          copyLabel: "复制安装命令",
+        },
+        {
+          title: "第 3 步：关闭测试模式水印并第 2 次重启",
+          desc: "确认界面已显示「虚拟屏就绪」后运行下方命令恢复日常无水印模式。驱动已写入系统 DriverStore，正常重启后可长期加载（卸载设备时请勿勾选“删除此设备的驱动程序软件”）。",
+          cmd: restoreCmds,
+          copyLabel: "复制恢复命令",
+        },
+      ],
+      f7: [
+        {
+          title: "第 1 步：关闭 Windows 安全中心的“内存完整性”",
+          desc: "打开系统「设置 → 隐私和安全性 → Windows 安全中心 → 设备安全性 → 内核隔离」，若「内存完整性」处于开启状态请先关闭，并按系统提示重启一次使其生效；原本关闭可跳过此步。",
+        },
+        {
+          title: "第 2 步：重启进入启动设置并按 F7（仅 1 次重启）",
+          desc: "按住键盘 Shift 键点击开始菜单「重启」→ 依次选择「疑难解答」→「高级选项」→「启动设置」→「重启」→ 出现蓝屏选项菜单后按数字 7 或 F7 选择「禁用驱动程序强制签名」。\n提示：云主机若无 VNC/显示器画面无法在此界面盲按，请改用「方式一」。",
+        },
+        {
+          title: "第 3 步：进入桌面后完成安装并正常重启恢复",
+          desc: "进入桌面后打开 beyondbridge 点击「重试安装」（或高级设置里的「安装 / 修复驱动」）即可成功写入 DriverStore；之后再正常重启一次系统即自动恢复正常签名校验，虚拟屏可长期使用。",
+        },
+      ],
+      general: [
+        {
+          title: "1. 使用管理员身份运行并确认杀软未拦截",
+          desc: "右键 beyondbridge.exe 选择「以管理员身份运行」；请确保 Windows Defender 或其他安全软件未拦截目录内的程序与驱动组件（AMD64 需要 vdd\\nefconw.exe 与 vdd\\driver\\mm.inf，ARM64 已内置 MttVDD）。",
+        },
+        {
+          title: "2. 在管理员终端手动执行并查看完整输出",
+          desc: "如需在控制台直观看完整安装日志，可以管理员身份运行以下命令排查具体报错原因：",
+          cmd: installCmd,
+          copyLabel: "复制安装命令",
+        },
+      ],
+    };
+
+    const allowedTabs = isRebootErr
+      ? ["reboot", "general"]
+      : isArm64
+        ? ["testsigning", "f7", "general"]
+        : ["general"];
+    const defaultTab = isRebootErr
+      ? "reboot"
+      : !isArm64
+        ? "general"
+        : isPermErr && !isSigErr
+          ? "general"
+          : "testsigning";
+    return {
+      title: isRebootErr
+        ? "虚拟显示器驱动需要重启生效"
+        : isArm64
+          ? "ARM64 虚拟显示器驱动安装指引"
+          : "虚拟显示器驱动安装失败指引",
+      subtitle,
+      allowedTabs,
+      defaultTab,
+      sections,
+    };
+  }
+
+  function renderVddGuideModal() {
+    const data = buildVddGuideData(vddGuideErrorText);
+    vddGuideTabsAllowed = data.allowedTabs;
+    if (!vddGuideTabsAllowed.includes(vddGuideTab)) {
+      vddGuideTab = data.defaultTab;
+    }
+
+    document.getElementById("vddGuideTitle").textContent = data.title;
+    document.getElementById("vddGuideSubtitle").textContent = data.subtitle;
+    const isReboot = isVddRebootMessage(vddGuideErrorText);
+    document.getElementById("vddGuideErrorBox").textContent = `${isReboot ? "状态说明" : "错误详情"}：${vddGuideErrorText || "未知错误"}`;
+
+    document.querySelectorAll("#vddGuideTabs .chip").forEach((chip) => {
+      const key = chip.dataset.tab;
+      const visible = vddGuideTabsAllowed.includes(key);
+      chip.classList.toggle("hidden", !visible);
+      chip.classList.toggle("selected", key === vddGuideTab);
+    });
+
+    const container = document.getElementById("vddGuideSteps");
+    container.replaceChildren();
+    const list = data.sections[vddGuideTab] || [];
+    for (const step of list) {
+      const card = document.createElement("div");
+      card.className = "vdd-step-card";
+
+      const head = document.createElement("div");
+      head.className = "vdd-step-head";
+
+      const title = document.createElement("div");
+      title.className = "vdd-step-title";
+      title.textContent = step.title;
+      head.appendChild(title);
+
+      if (step.cmd) {
+        const copyBtn = document.createElement("button");
+        copyBtn.type = "button";
+        copyBtn.className = "btn btn-xs btn-outline";
+        copyBtn.textContent = step.copyLabel || "复制命令";
+        copyBtn.onclick = () => copyPlainText(step.cmd, `已${step.copyLabel || "复制命令"}`);
+        head.appendChild(copyBtn);
+      }
+      card.appendChild(head);
+
+      if (step.desc) {
+        const desc = document.createElement("p");
+        desc.className = "vdd-step-desc";
+        desc.textContent = step.desc;
+        card.appendChild(desc);
+      }
+
+      if (step.cmd) {
+        const pre = document.createElement("pre");
+        pre.className = "vdd-cmd-box";
+        pre.textContent = step.cmd;
+        card.appendChild(pre);
+      }
+
+      container.appendChild(card);
+    }
+  }
+
+  function openVddGuideModal(errMsg) {
+    const modal = document.getElementById("vddGuideModal");
+    if (!modal) return false;
+    vddGuideErrorText = String(errMsg || "").trim() || "未知错误";
+    const data = buildVddGuideData(vddGuideErrorText);
+    vddGuideTab = data.defaultTab;
+    renderVddGuideModal();
+    document.getElementById("toast")?.classList.add("hidden");
+    modal.classList.remove("hidden");
+    return true;
+  }
+
+  function closeVddGuideModal() {
+    document.getElementById("vddGuideModal")?.classList.add("hidden");
+  }
+
+  document.querySelectorAll("#vddGuideTabs .chip").forEach((chip) => {
+    chip.onclick = () => {
+      const next = chip.dataset.tab;
+      if (!vddGuideTabsAllowed.includes(next) || next === vddGuideTab) return;
+      vddGuideTab = next;
+      renderVddGuideModal();
+    };
+  });
+  document.getElementById("vddGuideCloseBtn").onclick = closeVddGuideModal;
+  document.getElementById("vddGuideCancelBtn").onclick = closeVddGuideModal;
+  document.getElementById("vddGuideModal").onclick = (ev) => {
+    if (ev.target === ev.currentTarget) closeVddGuideModal();
+  };
+  document.getElementById("vddGuideCopyAllBtn").onclick = async () => {
+    const data = buildVddGuideData(vddGuideErrorText);
+    const list = data.sections[vddGuideTab] || [];
+    const lines = [
+      `错误详情：${vddGuideErrorText}`,
+      "",
+      ...list.flatMap((s) => [s.title, s.desc || "", s.cmd || "", ""].filter(Boolean)),
+    ];
+    await copyPlainText(lines.join("\r\n"), "已复制错误信息与完整安装步骤");
+  };
+  document.getElementById("vddGuideRetryBtn").onclick = async () => {
+    closeVddGuideModal();
+    await installVirtualDisplayDriver(document.getElementById("installVddBtn"));
+  };
+
+  let vddInstallInFlight = false;
+  async function installVirtualDisplayDriver(triggerBtn) {
+    if (vddInstallInFlight) return;
+    vddInstallInFlight = true;
+    if (triggerBtn) triggerBtn.disabled = true;
+    showToast("正在安装并配置虚拟显示器驱动...");
+    try {
+      const snap = await appApi().ControlService("install_vdd");
+      currentSnapshot = snap;
+      renderStatusOverview(snap);
+      if (snap?.vddInstalled) {
+        closeVddGuideModal();
+        showToast(`虚拟显示器驱动已就绪：${snap.vddDetail || "OK"}`);
+      } else {
+        showToast("虚拟显示器驱动安装操作已执行，请点击刷新确认状态");
+      }
+    } catch (err) {
+      const errMsg = err?.message || String(err);
+      const isReboot = isVddRebootMessage(errMsg);
+      const detailEl = document.getElementById("vddSettingsDetail");
+      if (detailEl) {
+        detailEl.textContent = isReboot ? `待重启生效：${errMsg}` : `安装失败：${errMsg}`;
+      }
+      if (!openVddGuideModal(errMsg)) {
+        showToast(isReboot ? errMsg : `安装驱动失败：${errMsg}`, !isReboot);
+      }
+    } finally {
+      vddInstallInFlight = false;
+      if (triggerBtn) triggerBtn.disabled = false;
+    }
+  }
+
+  document.getElementById("metricVddBadge").onclick = async () => {
+    if (normalizeHostOSClient(currentSnapshot?.hostOs) === "darwin") return;
+    if (currentSnapshot?.vddInstalled) return;
+    await installVirtualDisplayDriver(document.getElementById("installVddBtn"));
+  };
+
+  async function requestDarwinPermission(kind) {
+    try {
+      const perms = await appApi().RequestMacPermission(kind);
+      if (currentSnapshot) {
+        currentSnapshot.macPermissions = perms;
+        renderStatusOverview(currentSnapshot);
+      }
+      const targetName = kind === "screen" ? "屏幕录制" : "辅助功能";
+      const ok = kind === "screen" ? perms?.screenRecordingGranted : perms?.accessibilityGranted;
+      showToast(ok ? `${targetName}权限已开启` : `请在系统设置中勾选 BB远控 的「${targetName}」权限`, !ok);
+    } catch (err) {
+      showToast(`打开隐私设置失败：${err?.message || err}`, true);
+    }
+  }
+
+  document.getElementById("metricMacPermBadge")?.addEventListener("click", async () => {
+    const p = currentSnapshot?.macPermissions;
+    if (!p || (p.screenRecordingGranted && p.accessibilityGranted)) return;
+    const kind = !p.accessibilityGranted ? "accessibility" : "screen";
+    await requestDarwinPermission(kind);
+  });
+
+  document.getElementById("reqMacScreenBtn")?.addEventListener("click", async () => {
+    await requestDarwinPermission("screen");
+  });
+
+  document.getElementById("reqMacAccessBtn")?.addEventListener("click", async () => {
+    await requestDarwinPermission("accessibility");
+  });
+
+  document.getElementById("upgradeMacDaemonBtn")?.addEventListener("click", async (e) => {
+    const btn = e.currentTarget;
+    const wasRepair = Boolean(currentSnapshot?.macPermissions?.systemDaemonNeedsRepair);
+    try {
+      btn.disabled = true;
+      const snap = await appApi().ControlService("upgrade_system_daemon");
+      currentSnapshot = snap;
+      syncFormFromSnapshot(snap);
+      renderStatusOverview(snap);
+      showToast(wasRepair ? "已修复并更新 macOS 系统级服务（开机未登录也可控）" : "已升级为 macOS 系统级服务（开机未登录也可控）");
+    } catch (err) {
+      showToast(`${wasRepair ? "修复" : "升级"}系统服务失败：${err?.message || err}`, true);
+    } finally {
+      btn.disabled = false;
+    }
+  });
+
+  document.getElementById("installVddBtn").onclick = async (e) => {
+    await installVirtualDisplayDriver(e.currentTarget);
+  };
+
+  document.getElementById("addClientBtn").onclick = async (e) => {
+    const btn = e.currentTarget;
+    const inp = document.getElementById("newClientFpInput");
+    const raw = inp.value.trim();
+    if (!raw) return;
+    try {
+      btn.disabled = true;
+      const snap = await appApi().AddAllowClient(raw);
+      inp.value = "";
+      currentSnapshot = snap;
+      syncFormFromSnapshot(snap);
+      renderStatusOverview(snap);
+      showToast("已添加设备白名单并应用到服务");
+    } catch (err) {
+      showToast(`添加失败：${err?.message || err}`, true);
+    } finally {
+      btn.disabled = false;
+    }
+  };
+
+  document.getElementById("autostartToggle").onchange = async (e) => {
+    const want = e.currentTarget.checked;
+    try {
+      const actual = await appApi().SetAutostart(want);
+      e.currentTarget.checked = actual;
+      showToast(actual ? "已开启控制台开机托盘自启" : "已关闭控制台开机托盘自启");
+    } catch (err) {
+      e.currentTarget.checked = !want;
+      showToast(`设置自启失败：${err?.message || err}`, true);
+    }
+  };
+
+  document.getElementById("serviceAutostartToggle").onchange = async (e) => {
+    const chk = e.currentTarget;
+    const want = chk.checked;
+    try {
+      chk.disabled = true;
+      const snap = await appApi().SetServiceAutostart(want);
+      currentSnapshot = snap;
+      syncFormFromSnapshot(snap);
+      renderStatusOverview(snap);
+      showToast(snap.serviceAutostart ? "已开启后台被控服务开机自启" : "已关闭后台被控服务开机自启");
+    } catch (err) {
+      chk.checked = !want;
+      showToast(`设置后台服务自启失败：${err?.message || err}`, true);
+    } finally {
+      chk.disabled = !(currentSnapshot?.serviceInstalled);
+    }
+  };
+
+  document.getElementById("openLogFolderBtn").onclick = () => appApi().OpenLogFolder();
+  wireRemoteClientEvents();
+}
+
+function formatBytesHuman(n) {
+  const bytes = Number(n) || 0;
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  if (bytes < 1024 * 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+  return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} GB`;
+}
+
+function stripDefaultPortFromSpec(raw) {
+  const trimmed = String(raw || "").trim();
+  if (!trimmed) return "";
+  if (trimmed.startsWith("[")) {
+    const closeIdx = trimmed.indexOf("]");
+    if (closeIdx > 0) return trimmed.slice(1, closeIdx);
+  }
+  const firstColon = trimmed.indexOf(":");
+  const lastColon = trimmed.lastIndexOf(":");
+  if (firstColon >= 0 && firstColon === lastColon) {
+    return trimmed.slice(0, firstColon);
+  }
+  return trimmed;
+}
+
+function isHostMirroringTunnelServer(host, tunnelServer, tunnelPort = 34880) {
+  const cleanHost = String(host || "").trim().toLowerCase();
+  const cleanServer = String(tunnelServer || "").trim().toLowerCase();
+  if (!cleanHost || !cleanServer) return false;
+  if (cleanHost === cleanServer) return true;
+  const bareHost = stripDefaultPortFromSpec(cleanHost);
+  const port = Number(tunnelPort) > 0 ? Number(tunnelPort) : 34880;
+  return cleanServer
+    .split(",")
+    .map((s) => s.trim())
+    .filter(Boolean)
+    .some((entry) => {
+      const entryBare = stripDefaultPortFromSpec(entry);
+      const entryWithPort = entry.includes(":") ? entry : `${entry}:${port}`;
+      return cleanHost === entry || cleanHost === entryWithPort || bareHost === entryBare;
+    });
+}
+
+function transportModeLabel(mode) {
+  switch (mode) {
+    case "RELAY_ONLY":
+      return "服务器中继";
+    case "DIRECT_TCP":
+      return "RDP 直连";
+    default:
+      return "UDP P2P";
+  }
+}
+
+async function refreshClientSnapshot() {
+  const api = appApi();
+  if (!api || !api.GetRemoteClientSnapshot) return;
+  try {
+    const snap = await api.GetRemoteClientSnapshot();
+    currentClientSnap = snap;
+    if (Array.isArray(snap.relayPool) && !relayPoolEditor.hasPendingEdits()) {
+      currentRelayPool = snap.relayPool;
+      relayPoolEditor.syncFromPool(currentRelayPool);
+      refreshAllRelaySelectors();
+    }
+    renderRemoteClientUI(snap);
+  } catch (err) {
+    if (!currentClientSnap) {
+      showToast(`读取远端主机列表失败：${err?.message || err}`, true);
+    }
+  }
+}
+
+async function probeRemoteHosts(force = false) {
+  const api = appApi();
+  if (!api || !api.ProbeRemoteHosts) return;
+  if (hostProbeInFlight) return;
+  const now = Date.now();
+  const minInterval = force ? 1400 : 12000;
+  if (now - lastHostProbeAtMs < minInterval) return;
+
+  const btn = document.getElementById("refreshRemoteStatusBtn");
+  hostProbeInFlight = true;
+  if (btn && force) {
+    btn.disabled = true;
+    btn.textContent = "检测中...";
+  }
+  try {
+    const snap = await api.ProbeRemoteHosts();
+    lastHostProbeAtMs = Date.now();
+    if (snap) {
+      currentClientSnap = snap;
+      renderRemoteClientUI(snap);
+    }
+  } catch {
+    // Keep existing cached statuses silently on transient probe failure.
+  } finally {
+    hostProbeInFlight = false;
+    if (btn) {
+      btn.disabled = false;
+      btn.textContent = "刷新";
+    }
+  }
+}
+
+function renderRemoteClientUI(snap) {
+  if (!snap) return;
+  const session = snap.session || {};
+  const liveDot = document.getElementById("navRemoteLiveDot");
+  if (liveDot) {
+    liveDot.classList.toggle("hidden", !session.active);
+  }
+
+  renderActiveRemoteCard(session);
+  renderRemoteHostList(
+    snap.profiles || [],
+    session,
+    snap.hostStatuses || {},
+    snap.wallpapers || {}
+  );
+  if (detailCardProfileId) {
+    const ddModal = document.getElementById("deviceDetailModal");
+    if (ddModal && !ddModal.classList.contains("hidden")) {
+      renderDeviceDetailCard();
+    }
+  }
+  if (editingRemoteProfileId) {
+    const edModal = document.getElementById("remoteEditorModal");
+    if (edModal && !edModal.classList.contains("hidden") && editingRemoteSection === "ALL") {
+      renderControlledStatusPanel(editingRemoteProfileId, "re");
+    }
+  }
+  syncFileTransferAvailability();
+}
+
+function normalizeFpHex(fp) {
+  return String(fp || "").toLowerCase().replace(/[^0-9a-f]/g, "");
+}
+
+function isControllerSelf(ctrl, localFingerprint) {
+  const a = normalizeFpHex(ctrl?.clientFp);
+  const b = normalizeFpHex(localFingerprint);
+  if (a.length < 8 || b.length < 8) return false;
+  return b.startsWith(a) || a.startsWith(b);
+}
+
+function findExternalControllers(controllers, localFingerprint) {
+  if (!Array.isArray(controllers) || controllers.length === 0) return [];
+  return controllers.filter((c) => !isControllerSelf(c, localFingerprint));
+}
+
+function visibleControllersForHost(controllers, localFingerprint, hasActiveSessionForHost) {
+  if (!Array.isArray(controllers) || controllers.length === 0) return [];
+  if (hasActiveSessionForHost || normalizeFpHex(localFingerprint).length < 8) {
+    return controllers;
+  }
+  return findExternalControllers(controllers, localFingerprint);
+}
+
+function formatControlledBadge(controllers, localFingerprint) {
+  if (!Array.isArray(controllers) || controllers.length === 0) return "";
+  const allSelf = Boolean(normalizeFpHex(localFingerprint)) &&
+    controllers.every((c) => isControllerSelf(c, localFingerprint));
+  return allSelf ? "本机远控中" : `${controllers.length}`;
+}
+
+function formatControllerProtocolLabel(proto) {
+  const clean = String(proto || "").trim().toLowerCase();
+  if (clean === "rdp") return "RDP";
+  if (clean === "stream") return "串流";
+  return "远程控制";
+}
+
+function formatControllerElapsed(startedAtMs, nowMs = Date.now()) {
+  const start = Number(startedAtMs) || 0;
+  if (start <= 0) return "00:00:00";
+  const sec = Math.max(0, Math.floor((nowMs - start) / 1000));
+  const h = String(Math.floor(sec / 3600)).padStart(2, "0");
+  const m = String(Math.floor((sec % 3600) / 60)).padStart(2, "0");
+  const s = String(sec % 60).padStart(2, "0");
+  return `${h}:${m}:${s}`;
+}
+
+function formatTakeoverConfirmMessage(externalControllers) {
+  if (!Array.isArray(externalControllers) || externalControllers.length === 0) {
+    return "继续进入将接管该电脑并断开当前控制端连接。";
+  }
+  if (externalControllers.length === 1) {
+    const c = externalControllers[0];
+    const name = (c?.deviceName || "").trim() || "其他设备";
+    const proto = formatControllerProtocolLabel(c?.protocol);
+    return `当前正由 ${name} 远控（${proto}），继续进入将接管该电脑并断开对方连接。`;
+  }
+  const names = externalControllers.map((c) => (c?.deviceName || "").trim() || "未知设备").join("、");
+  return `当前有 ${externalControllers.length} 台设备（${names}）正在远控此电脑，继续进入将接管并断开对方连接。`;
+}
+
+function openTakeoverConfirmModal(externalControllers, onConfirm) {
+  const modal = document.getElementById("takeoverConfirmModal");
+  const desc = document.getElementById("takeoverConfirmDesc");
+  if (!modal || !desc) {
+    void onConfirm();
+    return;
+  }
+  desc.textContent = formatTakeoverConfirmMessage(externalControllers);
+  pendingTakeoverConfirmFn = onConfirm;
+  modal.classList.remove("hidden");
+}
+
+function closeTakeoverConfirmModal() {
+  pendingTakeoverConfirmFn = null;
+  document.getElementById("takeoverConfirmModal")?.classList.add("hidden");
+}
+
+function formatStopServiceConfirmMessage() {
+  if (isHostRemoteControlled()) {
+    return "当前主机正在被远程控制。停止后台服务会立即中断远程桌面与文件传输，且远程端将无法重新连接，必须在主机端手动再次启动服务。是否确认停止？";
+  }
+  return "停止后台服务后，本机将不再响应其他设备的远程桌面连接与文件传输请求，直到再次手动启动服务。是否确认停止？";
+}
+
+function openStopServiceConfirmModal(onConfirm) {
+  const modal = document.getElementById("stopServiceConfirmModal");
+  const desc = document.getElementById("stopServiceConfirmDesc");
+  if (!modal || !desc) {
+    return;
+  }
+  desc.textContent = formatStopServiceConfirmMessage();
+  pendingStopServiceConfirmFn = onConfirm;
+  modal.classList.remove("hidden");
+  document.getElementById("stopServiceCancelBtn")?.focus({ preventScroll: true });
+}
+
+function closeStopServiceConfirmModal() {
+  pendingStopServiceConfirmFn = null;
+  document.getElementById("stopServiceConfirmModal")?.classList.add("hidden");
+}
+
+function stopControlledElapsedTimer() {
+  if (controlledElapsedTimer) {
+    clearInterval(controlledElapsedTimer);
+    controlledElapsedTimer = null;
+  }
+}
+
+function refreshControlledTimersOnly() {
+  const now = Date.now();
+  document.querySelectorAll(".controlled-list [data-ctrl-started-ms]").forEach((el) => {
+    const startMs = Number(el.dataset.ctrlStartedMs) || 0;
+    const protoLabel = el.dataset.ctrlProtoLabel || "远程控制";
+    el.textContent = `${protoLabel} · 连接时长 ${formatControllerElapsed(startMs, now)}`;
+  });
+}
+
+async function handleKickControlledSession(profileId, sessionId, panelPrefix = "dd") {
+  if (!profileId || kickingSessionId) return;
+  kickingSessionId = sessionId || "__ALL__";
+  renderControlledStatusPanel(profileId, panelPrefix);
+  try {
+    const res = await appApi().KickRemoteHostSession(profileId, sessionId || "");
+    if (res?.snapshot) {
+      currentClientSnap = res.snapshot;
+      renderRemoteClientUI(res.snapshot);
+    } else {
+      renderControlledStatusPanel(profileId, panelPrefix);
+    }
+    const count = Number(res?.kickedCount) || 0;
+    showToast(count > 0 ? `已断开 ${count} 个远控会话` : "目标远控会话已结束");
+  } catch (err) {
+    showToast(`断开远控失败：${err?.message || err}`, true);
+  } finally {
+    kickingSessionId = "";
+    renderControlledStatusPanel(profileId, panelPrefix);
+  }
+}
+
+function getControlledPanelDom(prefix = "dd") {
+  const p = prefix === "re" ? "re" : "dd";
+  return {
+    prefix: p,
+    panel: document.getElementById(`${p}ControlledPanel`),
+    summaryEl: document.getElementById(`${p}ControlledSummary`),
+    arrowEl: document.getElementById(`${p}ControlledArrow`),
+    listEl: document.getElementById(`${p}ControlledList`),
+    kickAllBtn: document.getElementById(`${p}KickAllBtn`),
+    expanded: p === "dd" ? ddControlledExpanded : reControlledExpanded,
+  };
+}
+
+function renderControlledStatusPanel(profileId, panelPrefix = "dd") {
+  const { prefix, panel, summaryEl, arrowEl, listEl, kickAllBtn, expanded } = getControlledPanelDom(panelPrefix);
+  if (!panel || !summaryEl || !arrowEl || !listEl || !kickAllBtn) return;
+
+  const st = profileId ? currentClientSnap?.hostStatuses?.[profileId] : null;
+  const isActiveHost = Boolean(currentClientSnap?.session?.active && currentClientSnap.session.profileId === profileId);
+  const isOnline = Boolean(st?.online) || isActiveHost;
+  const ctrls = isOnline
+    ? visibleControllersForHost(st?.activeControllers, currentClientSnap?.localFingerprint || "", isActiveHost)
+    : [];
+  if (!profileId || ctrls.length === 0) {
+    panel.classList.add("hidden");
+    stopControlledElapsedTimer();
+    return;
+  }
+
+  panel.classList.remove("hidden");
+  summaryEl.textContent = `当前有 ${ctrls.length} 台设备正在控制此电脑`;
+  arrowEl.classList.toggle("is-collapsed", !expanded);
+  listEl.classList.toggle("hidden", !expanded);
+  kickAllBtn.disabled = Boolean(kickingSessionId);
+  kickAllBtn.textContent = kickingSessionId === "__ALL__" ? "断开中..." : "断开全部";
+  kickAllBtn.onclick = () => handleKickControlledSession(profileId, "", prefix);
+
+  if (!expanded) {
+    stopControlledElapsedTimer();
+    return;
+  }
+
+  const localFp = currentClientSnap?.localFingerprint || "";
+  const now = Date.now();
+  listEl.innerHTML = "";
+  ctrls.forEach((ctrl) => {
+    const row = document.createElement("div");
+    row.className = "controlled-item";
+
+    const left = document.createElement("div");
+    left.className = "controlled-item-left";
+
+    const devKind = normalizeDeviceKind(ctrl.deviceType) || inferDeviceKindFromName(ctrl.deviceName);
+    if (devKind === "pc") {
+      const ctrlOs = normalizeHostOSClient(ctrl.hostOs);
+      const osBadge = document.createElement("span");
+      osBadge.className = `device-os-badge${ctrlOs === "darwin" ? " is-mac" : ""}`;
+      osBadge.style.width = "24px";
+      osBadge.style.height = "24px";
+      osBadge.innerHTML = hostOsSvgIcon(ctrlOs, 12);
+      left.appendChild(osBadge);
+    } else {
+      const badge = document.createElement("span");
+      badge.className = "controlled-dev-badge is-android";
+      badge.innerHTML = androidOsSvgIcon(14);
+      left.appendChild(badge);
+    }
+
+    const meta = document.createElement("div");
+    meta.className = "controlled-item-meta";
+
+    const nameRow = document.createElement("div");
+    nameRow.className = "controlled-item-name-row";
+    const nameEl = document.createElement("span");
+    nameEl.className = "controlled-item-name";
+    nameEl.textContent = (ctrl.deviceName || "").trim() || "未知设备";
+    nameRow.appendChild(nameEl);
+
+    if (isControllerSelf(ctrl, localFp)) {
+      const selfTag = document.createElement("span");
+      selfTag.className = "tag tag-success";
+      selfTag.style.padding = "1px 6px";
+      selfTag.style.fontSize = "10px";
+      selfTag.textContent = "本机";
+      nameRow.appendChild(selfTag);
+    }
+
+    const protoLabel = formatControllerProtocolLabel(ctrl.protocol);
+    const subEl = document.createElement("div");
+    subEl.className = "controlled-item-sub";
+    subEl.dataset.ctrlStartedMs = String(ctrl.startedAtMs || 0);
+    subEl.dataset.ctrlProtoLabel = protoLabel;
+    subEl.textContent = `${protoLabel} · 连接时长 ${formatControllerElapsed(ctrl.startedAtMs, now)}`;
+
+    meta.appendChild(nameRow);
+    meta.appendChild(subEl);
+    left.appendChild(meta);
+
+    const kickBtn = document.createElement("button");
+    kickBtn.type = "button";
+    kickBtn.className = "btn btn-xs btn-outline";
+    const kickingThis = kickingSessionId === ctrl.sessionId || kickingSessionId === "__ALL__";
+    kickBtn.disabled = Boolean(kickingSessionId);
+    kickBtn.textContent = kickingThis ? "断开中" : "断开";
+    kickBtn.onclick = () => handleKickControlledSession(profileId, ctrl.sessionId || "", prefix);
+
+    row.appendChild(left);
+    row.appendChild(kickBtn);
+    listEl.appendChild(row);
+  });
+
+  if (!controlledElapsedTimer) {
+    controlledElapsedTimer = setInterval(refreshControlledTimersOnly, 1000);
+  }
+}
+
+function controlledStatusSvgIcon(size = 12, color = "#38bdf8") {
+  return `<svg viewBox="0 0 1024 1024" width="${size}" height="${size}" fill="${color}" aria-hidden="true"><path d="M704 512a128 128 0 0 1 128 128v128a128 128 0 0 1-128 128H320a128 128 0 0 1-128-128v-128a128 128 0 0 1 128-128h384z m-336 128a48 48 0 1 0 0 96 48 48 0 0 0 0-96zM512 313.6c61.632 0 119.552 24.32 162.368 66.944a38.4 38.4 0 1 1-54.08 54.528A152.96 152.96 0 0 0 512 390.4a152.96 152.96 0 0 0-108.928 45.312 38.4 38.4 0 1 1-54.528-54.08A229.76 229.76 0 0 1 512 313.6z m0-192c113.28 0 219.52 44.8 298.24 123.264a38.4 38.4 0 1 1-54.272 54.4A344.32 344.32 0 0 0 512 198.4a344.32 344.32 0 0 0-244.8 101.632 38.4 38.4 0 1 1-54.4-54.208A421.12 421.12 0 0 1 512 121.6z"/></svg>`;
+}
+
+function findRemoteProfileById(profileId) {
+  if (!profileId || !Array.isArray(currentClientSnap?.profiles)) return null;
+  return currentClientSnap.profiles.find((item) => item?.id === profileId) || null;
+}
+
+function canOpenStandaloneFileTransferForProfile(p) {
+  if (!p || p.transportMode === "DIRECT_TCP") return false;
+  const hasRelay = Boolean((p.tunnelServer || "").trim()) || (Array.isArray(p.relayServers) && p.relayServers.length > 0);
+  return hasRelay && Boolean((p.tunnelToken || "").trim());
+}
+
+function formatDetailResolutionAndFps(p) {
+  const isStream = p?.sessionProtocol === "DIRECT_STREAM";
+  const w = Number(p?.width) || 0;
+  const h = Number(p?.height) || 0;
+  const resText = w > 0 && h > 0 ? `${w}×${h}` : "跟随本机显示器";
+  if (isStream) {
+    const fps = Number(p?.streamFps) || 60;
+    return `${resText} · ${fps}fps`;
+  }
+  return resText;
+}
+
+function formatDetailTransportLabel(p, st) {
+  const isStream = p?.sessionProtocol === "DIRECT_STREAM";
+  const proto = isStream ? "串流" : "RDP";
+  const probeRoute = String(st?.probeRoute || "").toLowerCase();
+  const isOnline = Boolean(st?.online) || Boolean(currentClientSnap?.session?.active && currentClientSnap.session.profileId === p?.id);
+  if (isOnline && probeRoute.startsWith("lan")) {
+    return `${proto} · LAN`;
+  }
+  if (p?.transportMode === "RELAY_ONLY") {
+    return `${proto} · 中继`;
+  }
+  if (!isStream && p?.transportMode === "DIRECT_TCP") {
+    return `${proto} · 直连`;
+  }
+  return `${proto} · P2P`;
+}
+
+function applyDetailHeroStatusBadge(el, p, st, isActiveHost, sess, isProbing = false) {
+  if (!el) return;
+  el.className = "dd-hero-status";
+  const isOnline = isActiveHost || Boolean(st?.online);
+  const isOffline = Boolean(st?.probed || isActiveHost) && !isOnline;
+  const isPaired = p?.transportMode !== "DIRECT_TCP" && Boolean((p?.peerCertFingerprint || "").trim());
+  const hasManualTunnel = p?.transportMode !== "DIRECT_TCP" && Boolean((p?.tunnelToken || "").trim());
+  const ctrls = isOnline
+    ? visibleControllersForHost(st?.activeControllers, currentClientSnap?.localFingerprint || "", isActiveHost)
+    : [];
+  if (isActiveHost && sess?.connecting) {
+    el.classList.add("is-reconnecting");
+    el.innerHTML = `<span class="dot dot-warn"></span><span>正在重连…</span>`;
+    return;
+  }
+  if (isActiveHost && sess?.hostUpdating) {
+    el.classList.add("is-reconnecting");
+    el.innerHTML = `<span class="dot dot-warn"></span><span>更新重连中…</span>`;
+    return;
+  }
+  if (ctrls.length > 0) {
+    const badgeText = formatControlledBadge(ctrls, currentClientSnap?.localFingerprint || "");
+    const label = badgeText === "本机远控中"
+      ? "本机远控中"
+      : (ctrls.length > 1 ? `被控中 (${ctrls.length})` : "被控中");
+    el.classList.add("is-controlled");
+    el.innerHTML = `${controlledStatusSvgIcon(12, "#38bdf8")}<span>${label}</span>`;
+    return;
+  }
+  if (isActiveHost) {
+    el.innerHTML = `<span class="dot dot-success"></span><span>连接中</span>`;
+    return;
+  }
+  if (isOnline) {
+    const ms = Number(st?.latencyMs) || 0;
+    const label = ms > 0 ? `在线 · ${ms}ms` : "在线";
+    el.innerHTML = `<span class="dot dot-success"></span><span>${label}</span>`;
+    return;
+  }
+  if (isProbing) {
+    el.classList.add("is-reconnecting");
+    el.innerHTML = `<span class="dot dot-warn"></span><span>检测中…</span>`;
+    return;
+  }
+  if (isOffline) {
+    el.classList.add("is-offline");
+    el.innerHTML = `<span class="dot dot-muted"></span><span>离线</span>`;
+    return;
+  }
+  if (p?.transportMode === "DIRECT_TCP") {
+    el.innerHTML = `<span class="dot dot-warn"></span><span>RDP 直连</span>`;
+    return;
+  }
+  if (isPaired) {
+    el.innerHTML = `<span class="dot dot-success"></span><span>已配对</span>`;
+    return;
+  }
+  if (hasManualTunnel) {
+    el.innerHTML = `<span class="dot dot-warn"></span><span>手动隧道</span>`;
+    return;
+  }
+  el.classList.add("is-offline");
+  el.innerHTML = `<span class="dot dot-muted"></span><span>待配对</span>`;
+}
+
+async function launchOrFocusRemoteProfile(p, opts = {}) {
+  if (!p?.id) return;
+  const sess = currentClientSnap?.session || {};
+  const isActiveHost = Boolean(sess.active && sess.profileId === p.id);
+  const isStream = p.sessionProtocol === "DIRECT_STREAM";
+  const st = currentClientSnap?.hostStatuses?.[p.id];
+
+  const runAction = async () => {
+    opts.onBusyChange?.(true);
+    try {
+      let next;
+      if (opts.preferReopenIfRunning && isActiveHost && sess.rdpRunning) {
+        next = await appApi().ReopenRemoteRDPWindow();
+        showToast("已恢复远程桌面窗口");
+      } else {
+        next = await appApi().ConnectRemoteHost(p.id);
+        showToast(isStream ? `已连接 ${p.name || "远端主机"} 并启动低延迟串流` : `已连接 ${p.name || "远端主机"} 并启动 Windows RDP`);
+      }
+      if (next) {
+        currentClientSnap = next;
+        renderRemoteClientUI(next);
+      }
+      opts.onSuccess?.();
+    } catch (err) {
+      showToast(`连接失败：${err?.message || err}`, true);
+    } finally {
+      opts.onBusyChange?.(false);
+    }
+  };
+
+  if (opts.preferReopenIfRunning && isActiveHost && sess.rdpRunning) {
+    await runAction();
+    return;
+  }
+  const external = isActiveHost
+    ? []
+    : findExternalControllers(st?.activeControllers, currentClientSnap?.localFingerprint || "");
+  if (external.length > 0) {
+    openTakeoverConfirmModal(external, runAction);
+    return;
+  }
+  await runAction();
+}
+
+function resetDeviceDetailDeleteArm() {
+  if (ddDeleteArmTimer) {
+    clearTimeout(ddDeleteArmTimer);
+    ddDeleteArmTimer = null;
+  }
+  ddDeleteArmed = false;
+  const delBtn = document.getElementById("ddDeleteBtn");
+  if (delBtn) {
+    delBtn.classList.remove("is-armed");
+    delBtn.textContent = "删除";
+  }
+}
+
+async function triggerDetailCardProbe(profileId, seq) {
+  const api = appApi();
+  if (!api || !profileId) return;
+  try {
+    const next = api.ProbeRemoteHost
+      ? await api.ProbeRemoteHost(profileId)
+      : (api.ProbeRemoteHosts ? await api.ProbeRemoteHosts() : null);
+    if (seq !== ddDetailProbeSeq || detailCardProfileId !== profileId) return;
+    ddDetailProbeInFlight = false;
+    if (next) {
+      currentClientSnap = next;
+      renderRemoteClientUI(next);
+    } else {
+      renderDeviceDetailCard();
+    }
+  } catch {
+    if (seq !== ddDetailProbeSeq || detailCardProfileId !== profileId) return;
+    ddDetailProbeInFlight = false;
+    renderDeviceDetailCard();
+  }
+}
+
+function openDeviceDetailCardModal(profile) {
+  if (!profile?.id) return;
+  detailCardProfileId = profile.id;
+  ddControlledExpanded = true;
+  ddConnectInFlight = false;
+  ddFileConnecting = false;
+  ddDetailProbeSeq += 1;
+  ddDetailProbeInFlight = true;
+  kickingSessionId = "";
+  resetDeviceDetailDeleteArm();
+  renderDeviceDetailCard();
+  document.getElementById("deviceDetailModal")?.classList.remove("hidden");
+  void triggerDetailCardProbe(profile.id, ddDetailProbeSeq);
+}
+
+function closeDeviceDetailCardModal() {
+  if (ddFileConnecting) return;
+  detailCardProfileId = "";
+  ddConnectInFlight = false;
+  ddDetailProbeSeq += 1;
+  ddDetailProbeInFlight = false;
+  kickingSessionId = "";
+  resetDeviceDetailDeleteArm();
+  stopControlledElapsedTimer();
+  document.getElementById("ddFileStatusBanner")?.classList.add("hidden");
+  document.getElementById("deviceDetailModal")?.classList.add("hidden");
+}
+
+function renderDeviceDetailCard() {
+  const modal = document.getElementById("deviceDetailModal");
+  const card = modal?.querySelector(".device-detail-modal-card");
+  const p = findRemoteProfileById(detailCardProfileId);
+  if (!modal || !card || !p) {
+    if (detailCardProfileId) closeDeviceDetailCardModal();
+    return;
+  }
+
+  const sess = currentClientSnap?.session || {};
+  const isActiveHost = Boolean(sess.active && sess.profileId === p.id);
+  const st = currentClientSnap?.hostStatuses?.[p.id];
+  const isOnline = isActiveHost || Boolean(st?.online);
+  const isOffline = Boolean(st?.probed || isActiveHost) && !isOnline;
+  const isProbingNow = ddDetailProbeInFlight && !isActiveHost;
+  const heroEnabled = isActiveHost || isOnline;
+  const wallpapers = currentClientSnap?.wallpapers || {};
+
+  card.classList.toggle("is-offline", isOffline);
+
+  const heroTrigger = document.getElementById("ddHeroTrigger");
+  const heroImg = document.getElementById("ddHeroImg");
+  const osBadge = document.getElementById("ddOsBadge");
+  const nameEl = document.getElementById("ddName");
+  const statusEl = document.getElementById("ddStatusPill");
+  const connectText = document.getElementById("ddConnectText");
+  const connectChevron = heroTrigger?.querySelector(".dd-hero-connect-chevron");
+
+  const effHostOS = resolveProfileHostOS(p, st);
+  if (heroImg) heroImg.src = wallpapers[p.id] || DEFAULT_WIN_WALLPAPER_URL;
+  if (osBadge) {
+    osBadge.innerHTML = hostOsSvgIcon(effHostOS, 11);
+    osBadge.classList.toggle("is-mac", effHostOS === "darwin");
+  }
+  if (nameEl) nameEl.textContent = p.name || p.tunnelRoom || hostOsDisplayName(effHostOS);
+  applyDetailHeroStatusBadge(statusEl, p, st, isActiveHost, sess, isProbingNow);
+
+  if (heroTrigger) {
+    heroTrigger.classList.toggle("is-busy", ddConnectInFlight);
+    heroTrigger.classList.toggle("is-disabled", !ddConnectInFlight && !heroEnabled);
+    heroTrigger.setAttribute("aria-disabled", String(!heroEnabled));
+  }
+  if (connectText) {
+    if (ddConnectInFlight) {
+      connectText.textContent = "连接中...";
+    } else if (isActiveHost && sess.rdpRunning) {
+      connectText.textContent = "回到远程桌面";
+    } else if (isActiveHost) {
+      connectText.textContent = "重新连接";
+    } else if (isOnline) {
+      connectText.textContent = "进入桌面";
+    } else if (isProbingNow) {
+      connectText.textContent = "正在检测…";
+    } else {
+      connectText.textContent = "设备离线";
+    }
+  }
+  if (connectChevron) {
+    connectChevron.classList.toggle("hidden", ddConnectInFlight || !heroEnabled);
+  }
+
+  renderControlledStatusPanel(p.id, "dd");
+
+  const resLabel = document.getElementById("ddResLabel");
+  const resVal = document.getElementById("ddResValue");
+  const connVal = document.getElementById("ddConnValue");
+  if (resLabel) resLabel.textContent = p.sessionProtocol === "DIRECT_STREAM" ? "显示参数" : "目标分辨率";
+  if (resVal) resVal.textContent = formatDetailResolutionAndFps(p);
+  if (connVal) connVal.textContent = formatDetailTransportLabel(p, st);
+
+  const canFileBase = canOpenStandaloneFileTransferForProfile(p);
+  const canFile = heroEnabled && canFileBase;
+  document.querySelectorAll("#ddTilesRow .dd-tile").forEach((tileBtn) => {
+    const kind = tileBtn.dataset.tile;
+    if (kind === "FILE_TRANSFER") {
+      tileBtn.disabled = !canFile || ddFileConnecting || ddConnectInFlight;
+      if (!canFileBase) {
+        tileBtn.title = "IP 直连模式不支持文件传输";
+      } else if (!heroEnabled) {
+        tileBtn.title = isProbingNow ? "正在检测在线状态" : "设备离线，无法打开文件传输";
+      } else {
+        tileBtn.title = "打开双向文件传输";
+      }
+    } else {
+      tileBtn.disabled = ddFileConnecting;
+      tileBtn.title = "";
+    }
+  });
+
+  const fileBanner = document.getElementById("ddFileStatusBanner");
+  if (fileBanner) fileBanner.classList.toggle("hidden", !ddFileConnecting);
+
+  const delBtn = document.getElementById("ddDeleteBtn");
+  const closeBtn = document.getElementById("ddCloseBtn");
+  if (delBtn) delBtn.disabled = ddFileConnecting || ddConnectInFlight;
+  if (closeBtn) closeBtn.disabled = ddFileConnecting;
+}
+
+async function openDeviceFileTransferFromCard() {
+  if (ddFileConnecting || ddConnectInFlight) return;
+  const p = findRemoteProfileById(detailCardProfileId);
+  if (!p) return;
+  if (!canOpenStandaloneFileTransferForProfile(p)) {
+    showToast("IP 直连模式不支持文件传输，请先切换为 P2P 或中继模式", true);
+    return;
+  }
+
+  ddFileConnecting = true;
+  renderDeviceDetailCard();
+  try {
+    const peerId = await appApi().ConnectRemoteFileTransfer(p.id);
+    ddFileConnecting = false;
+    closeDeviceDetailCardModal();
+    await handleOpenFileTransferEvent(peerId);
+  } catch (err) {
+    ddFileConnecting = false;
+    renderDeviceDetailCard();
+    showToast(`打开文件传输失败：${err?.message || err}`, true);
+  }
+}
+
+function protocolBadgeLabel(proto) {
+  return proto === "DIRECT_STREAM" ? "串流" : "RDP";
+}
+
+function transportSummaryLabel(mode) {
+  switch (mode) {
+    case "RELAY_ONLY":
+      return "中继";
+    case "DIRECT_TCP":
+      return "直连";
+    default:
+      return "P2P";
+  }
+}
+
+function formatDeviceListSummary(profile, status, isOnline, isOffline) {
+  const parts = [];
+  if (isOnline && status?.latencyMs > 0) {
+    parts.push(`${status.latencyMs}ms`);
+  } else if (isOffline) {
+    parts.push("离线");
+  }
+  parts.push(protocolBadgeLabel(profile?.sessionProtocol));
+  parts.push(transportSummaryLabel(profile?.transportMode));
+  return parts.join(" · ");
+}
+
+function syncActiveRemoteDetailsVisibility() {
+  const details = document.getElementById("activeRemoteDetails");
+  const toggleBtn = document.getElementById("toggleRemoteDetailsBtn");
+  if (details) {
+    details.classList.toggle("hidden", !remoteDetailsExpanded);
+  }
+  if (toggleBtn) {
+    toggleBtn.textContent = remoteDetailsExpanded ? "收起详情 ▴" : "网络详情 ▾";
+  }
+}
+
+function formatRouteAddrForDisplay(raw) {
+  const s = String(raw || "").trim();
+  if (!s) return "";
+  if (s.startsWith("[")) {
+    const closeIdx = s.indexOf("]");
+    if (closeIdx > 1) {
+      return s.slice(1, closeIdx);
+    }
+  }
+  const firstColon = s.indexOf(":");
+  const lastColon = s.lastIndexOf(":");
+  if (firstColon > 0 && firstColon === lastColon) {
+    const portPart = s.slice(firstColon + 1);
+    if (/^\d+$/.test(portPart)) {
+      return s.slice(0, firstColon);
+    }
+  }
+  return s;
+}
+
+function routeDisplaySortRank(kind) {
+  const lower = String(kind || "").trim().toLowerCase();
+  if (lower.startsWith("relay")) return 4;
+  const isV6 = lower.endsWith("-v6") || lower.endsWith("v6");
+  const isLan = lower.startsWith("lan-") || lower.startsWith("direct-");
+  if (!isV6 && isLan) return 0;
+  if (!isV6) return 1;
+  if (isLan) return 2;
+  return 3;
+}
+
+function routeCandidateOutranksForDisplay(cand, best, activeRoute, activeAddr) {
+  const isCur = (c) =>
+    Boolean(activeRoute) &&
+    c?.kind === activeRoute &&
+    (!c?.addr || !activeAddr || c?.addr === activeAddr);
+  const candCur = isCur(cand);
+  const bestCur = isCur(best);
+  if (candCur !== bestCur) return candCur;
+
+  const candReach = Boolean(cand?.reachable);
+  const bestReach = Boolean(best?.reachable);
+  if (candReach !== bestReach) return candReach;
+
+  if (candReach) {
+    const candRtt = Number(cand?.rttMs || 0);
+    const bestRtt = Number(best?.rttMs || 0);
+    const candHasRtt = candRtt > 0;
+    const bestHasRtt = bestRtt > 0;
+    if (candHasRtt !== bestHasRtt) return candHasRtt;
+    if (candHasRtt && candRtt !== bestRtt) return candRtt < bestRtt;
+    const candLoss = Number(cand?.lossPct || 0);
+    const bestLoss = Number(best?.lossPct || 0);
+    if (candLoss !== bestLoss) return candLoss < bestLoss;
+  }
+  return false;
+}
+
+function sortRouteCandidatesForDisplay(cands, activeRoute = "", activeAddr = "") {
+  const deduped = [];
+  const indexByKey = new Map();
+  for (const cand of cands || []) {
+    const kindLower = String(cand?.kind || "").trim().toLowerCase();
+    if (kindLower.startsWith("relay")) {
+      deduped.push(cand);
+      continue;
+    }
+    const nodeDisp = (
+      (cand?.nodeName && String(cand.nodeName).trim()) ||
+      formatRouteAddrForDisplay(cand?.addr)
+    ).toLowerCase();
+    if (!nodeDisp) {
+      deduped.push(cand);
+      continue;
+    }
+    const key = `${kindLower}|${nodeDisp}`;
+    if (indexByKey.has(key)) {
+      const idx = indexByKey.get(key);
+      if (routeCandidateOutranksForDisplay(cand, deduped[idx], activeRoute, activeAddr)) {
+        deduped[idx] = cand;
+      }
+      continue;
+    }
+    indexByKey.set(key, deduped.length);
+    deduped.push(cand);
+  }
+  return deduped.sort(
+    (a, b) => routeDisplaySortRank(a?.kind) - routeDisplaySortRank(b?.kind)
+  );
+}
+
+function renderActiveRemoteCard(session) {
+  const card = document.getElementById("activeRemoteCard");
+  if (!card) return;
+  if (!session || !session.active) {
+    card.classList.add("hidden");
+    return;
+  }
+  card.classList.remove("hidden");
+
+  const isStream = session.sessionProtocol === "DIRECT_STREAM";
+  document.getElementById("activeRemoteTitle").textContent = session.profileName || "已连接远端电脑";
+  const modeTag = document.getElementById("activeRemoteModeTag");
+  const modeBase = session.modeLabel || transportModeLabel(session.transportMode);
+  modeTag.textContent = `${protocolBadgeLabel(session.sessionProtocol)} · ${modeBase}`;
+  modeTag.className = "tag tag-success";
+
+  const isDirectTcp = session.transportMode === "DIRECT_TCP";
+  const rttInline = document.getElementById("activeRemoteRttInline");
+  if (rttInline) {
+    rttInline.textContent = isDirectTcp
+      ? "RDP 直连"
+      : (session.rttMs > 0 ? `${session.rttMs.toFixed(1)} ms` : "探测中");
+  }
+
+  document.getElementById("activeRemoteEndpointTag").textContent = session.targetEndpoint || "--";
+  const reopenBtn = document.getElementById("reopenRdpBtn");
+  if (reopenBtn) {
+    reopenBtn.textContent = "重开窗口";
+  }
+
+  const noticeEl = document.getElementById("activeRemoteNotice");
+  const noticeMsg = session.error || session.lastNotice || "";
+  if (noticeMsg) {
+    noticeEl.textContent = noticeMsg;
+    noticeEl.className = `inline-banner ${session.error ? "error" : ""}`;
+    noticeEl.classList.remove("hidden");
+  } else {
+    noticeEl.classList.add("hidden");
+  }
+
+  document.getElementById("activeRemoteRtt").textContent = isDirectTcp
+    ? "直连 TCP"
+    : (session.rttMs > 0 ? `${session.rttMs.toFixed(1)} ms` : "探测中");
+  document.getElementById("activeRemoteQuality").textContent = isDirectTcp
+    ? "--"
+    : `${(session.jitterMs || 0).toFixed(1)} ms · ${(session.lossPercent || 0).toFixed(2)}%`;
+  const fwdPort = isStream ? (session.localStreamPort || session.localPort) : session.localPort;
+  document.getElementById("activeRemoteLocalPort").textContent = fwdPort > 0
+    ? `127.0.0.1:${fwdPort}`
+    : (session.targetEndpoint || "--");
+  document.getElementById("activeRemoteTraffic").textContent = isDirectTcp
+    ? (session.rdpRunning ? (isStream ? "串流查看器运行中" : (session.usingBuiltIn ? "内置查看器运行中" : "mstsc 运行中")) : (isStream ? "已启动串流" : "已启动 RDP"))
+    : `↓${formatBytesHuman(session.bytesReceived)} / ↑${formatBytesHuman(session.bytesSent)}`;
+
+  syncActiveRemoteDetailsVisibility();
+
+  const routesWrap = document.getElementById("activeRemoteRoutesWrap");
+  const routeList = document.getElementById("activeRemoteRouteList");
+  const cands = sortRouteCandidatesForDisplay(
+    session.candidateStats || [],
+    session.activeRoute || "",
+    session.activeAddr || ""
+  );
+  if (isDirectTcp || cands.length === 0) {
+    routesWrap.classList.add("hidden");
+    return;
+  }
+  routesWrap.classList.remove("hidden");
+  const reachableCount = cands.filter((c) => c.reachable).length;
+  document.getElementById("activeRemoteRouteCount").textContent = `${reachableCount} 条可达`;
+  routeList.innerHTML = "";
+
+  cands.forEach((cand) => {
+    const row = document.createElement("div");
+    row.className = "route-row";
+
+    const left = document.createElement("div");
+    left.className = "utility-title-row";
+
+    const dot = document.createElement("span");
+    dot.className = `dot ${cand.reachable ? "dot-success" : "dot-danger"}`;
+    left.appendChild(dot);
+
+    const lbl = document.createElement("span");
+    lbl.className = "mono-small";
+    const baseLabel = cand.label || cand.kind;
+    const nodeDisplay = (cand.nodeName && cand.nodeName.trim()) || formatRouteAddrForDisplay(cand.addr);
+    lbl.textContent = nodeDisplay ? `${baseLabel} · ${nodeDisplay}` : baseLabel;
+    left.appendChild(lbl);
+
+    const right = document.createElement("div");
+    right.className = "btn-row";
+
+    const metric = document.createElement("span");
+    metric.className = "muted mono-small";
+    if (cand.relayDisabled) {
+      metric.textContent = "仅P2P打洞(无中继)";
+    } else {
+      metric.textContent = cand.reachable
+        ? `${cand.rttMs.toFixed(0)}ms · ${cand.lossPct.toFixed(1)}%`
+        : "不可达";
+    }
+    right.appendChild(metric);
+
+    const isCurrent = cand.kind === session.activeRoute &&
+      (!cand.addr || !session.activeAddr || cand.addr === session.activeAddr);
+    if (isCurrent) {
+      const curTag = document.createElement("span");
+      curTag.className = "tag tag-success";
+      curTag.textContent = "当前";
+      right.appendChild(curTag);
+    } else if (cand.reachable || cand.relayDisabled) {
+      const swBtn = document.createElement("button");
+      swBtn.type = "button";
+      swBtn.className = "btn btn-xs btn-outline";
+      swBtn.textContent = "切换";
+      swBtn.onclick = async () => {
+        swBtn.disabled = true;
+        try {
+          const next = await appApi().SwitchRemoteRoute(cand.kind, cand.addr);
+          currentClientSnap = next;
+          renderRemoteClientUI(next);
+          const switchedTarget = (cand.nodeName && cand.nodeName.trim()) || cand.addr;
+          showToast(`已切换至 ${cand.label || cand.kind}${switchedTarget ? ` (${switchedTarget})` : ""}`);
+        } catch (err) {
+          const msg = String(err?.message || err || "");
+          showToast(msg.includes("当前节点仅提供P2P打洞直连远控") ? msg : `切换线路失败：${msg}`, true);
+        } finally {
+          swBtn.disabled = false;
+        }
+      };
+      right.appendChild(swBtn);
+    }
+
+    row.appendChild(left);
+    row.appendChild(right);
+    routeList.appendChild(row);
+  });
+}
+
+function normalizeHostOSClient(raw) {
+  const s = String(raw || "").trim().toLowerCase();
+  if (s === "darwin" || s === "mac" || s === "macos" || s === "osx") return "darwin";
+  if (s === "windows" || s === "win" || s === "win32") return "windows";
+  if (s === "linux") return "linux";
+  return "";
+}
+
+function resolveProfileHostOS(profile, liveStatus) {
+  return normalizeHostOSClient(liveStatus?.hostOs || profile?.hostOs || "");
+}
+
+function hostOsDisplayName(hostOs) {
+  return normalizeHostOSClient(hostOs) === "darwin" ? "Mac 主机" : "Windows 主机";
+}
+
+function windowsOsSvgIcon() {
+  return `<svg width="10" height="10" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M1 2.5L7.4 1.6V7.5H1V2.5ZM8.5 1.45L15 0.5V7.5H8.5V1.45ZM1 8.5H7.4V14.4L1 13.5V8.5ZM8.5 8.5H15V15.5L8.5 14.55V8.5Z"/></svg>`;
+}
+
+function macosOsSvgIcon(size = 11) {
+  return `<svg width="${size}" height="${size}" viewBox="0 0 1024 1024" fill="currentColor" aria-hidden="true"><path d="M844.710861 895.760011c-42.655239 63.982858-89.576001 123.700192-157.824383 127.965716s-89.576001-42.655239-166.35543-42.655239-102.372573 38.389715-166.355431 42.655239c-68.248382 4.265524-119.434668-68.248382-162.089907-127.965716-85.310477-127.965716-153.558859-362.569528-63.982858-516.128387 42.655239-76.77943 123.700192-123.700192 209.01067-127.965716 63.982858 0 127.965716 42.655239 166.35543 42.655238s115.169144-55.45181 196.214098-46.920762c72.513906 4.265524 145.027811 38.389715 187.68305 102.372573-68.248382 42.655239-110.90362 115.169144-110.903621 196.214097 0 89.576001 55.45181 170.620954 136.496764 204.745146-12.796572 51.186286-38.389715 102.372573-68.248382 145.027811M554.655239 76.77943c38.389715-42.655239 93.841525-72.513906 149.293335-76.77943 4.265524 59.717334-12.796572 119.434668-51.186287 162.089907-34.124191 46.920762-93.841525 72.513906-149.293335 72.513905-8.531048-55.45181 12.796572-115.169144 51.186287-157.824382z"/></svg>`;
+}
+
+function hostOsSvgIcon(hostOs, size = 11) {
+  return normalizeHostOSClient(hostOs) === "darwin" ? macosOsSvgIcon(size) : windowsOsSvgIcon();
+}
+
+function androidOsSvgIcon(size = 14) {
+  return `<svg width="${size}" height="${size}" viewBox="0 0 1024 1024" fill="currentColor" aria-hidden="true"><path d="M808.398269 218.955161c20.458525 11.691232 27.566623 37.753501 15.876521 58.213157l-65.330296 114.329713c119.461015 74.88989 203.198446 202.202702 217.966199 350.95283 2.492185 25.107214-17.227161 46.882472-42.457572 46.882472H85.333333c-25.230411 0-44.949757-21.775258-42.457571-46.882472 14.120124-142.220715 91.287453-264.84528 202.445704-340.790817l-71.137484-124.491726c-11.691232-20.459656-4.583135-46.521925 15.876521-58.213157 20.459656-11.691232 46.523055-4.583135 58.214287 15.876521l71.589581 125.281766c58.218808-25.812486 122.559011-40.113448 190.028856-40.113448 60.891832 0 119.233837 11.648283 172.825431 32.893457l67.465324-118.061775c11.691232-20.459656 37.754631-27.567753 58.214287-15.876521zM317.895488 554.666667c-23.563302 0-42.666667 19.102234-42.666667 42.666666s19.103364 42.666667 42.666667 42.666667c23.565563 0 42.666667-19.102234 42.666667-42.666667s-19.101104-42.666667-42.666667-42.666666z m384 0c-23.563302 0-42.666667 19.102234-42.666667 42.666666s19.103364 42.666667 42.666667 42.666667c23.565563 0 42.666667-19.102234 42.666667-42.666667s-19.101104-42.666667-42.666667-42.666666z"/></svg>`;
+}
+
+function controlledSvgIcon(size = 12) {
+  return `<svg width="${size}" height="${size}" viewBox="0 0 1024 1024" fill="currentColor" aria-hidden="true"><path d="M704 512a128 128 0 0 1 128 128v128a128 128 0 0 1-128 128H320a128 128 0 0 1-128-128v-128a128 128 0 0 1 128-128h384z m-336 128a48 48 0 1 0 0 96 48 48 0 0 0 0-96zM512 313.6c61.632 0 119.552 24.32 162.368 66.944a38.4 38.4 0 1 1-54.08 54.528A152.96 152.96 0 0 0 512 390.4a152.96 152.96 0 0 0-108.928 45.312 38.4 38.4 0 1 1-54.528-54.08A229.76 229.76 0 0 1 512 313.6z m0-192c113.28 0 219.52 44.8 298.24 123.264a38.4 38.4 0 1 1-54.272 54.4A344.32 344.32 0 0 0 512 198.4a344.32 344.32 0 0 0-244.8 101.632 38.4 38.4 0 1 1-54.4-54.208A421.12 421.12 0 0 1 512 121.6z"/></svg>`;
+}
+
+function renderRemoteHostList(profiles, session, hostStatuses = {}, wallpapers = {}) {
+  const renderKey = JSON.stringify({
+    profiles: profiles || [],
+    active: Boolean(session?.active),
+    activeId: session?.profileId || "",
+    hostStatuses: hostStatuses || {},
+    wallpapers: wallpapers || {},
+  });
+  if (renderKey === lastRemoteHostsRenderKey) {
+    return;
+  }
+  lastRemoteHostsRenderKey = renderKey;
+  const listEl = document.getElementById("remoteHostList");
+  listEl.innerHTML = "";
+  if (profiles.length === 0) {
+    const empty = document.createElement("div");
+    empty.className = "empty-clients";
+    empty.innerHTML = `
+      <div class="empty-clients-title">暂无远端电脑</div>
+      <div class="muted">点击右上角「配对新电脑」，输入对方「本机被控」页面的配对码即可自动绑定保存；也可点击「手动添加」。</div>
+    `;
+    listEl.appendChild(empty);
+    return;
+  }
+
+  const enriched = profiles.map((p) => {
+    const st = hostStatuses[p.id] || null;
+    const isActiveHost = Boolean(session?.active && session.profileId === p.id);
+    const isProbed = Boolean(st?.probed || isActiveHost);
+    const isOnline = Boolean(isActiveHost || st?.online);
+    const isOffline = isProbed && !isOnline;
+    return { p, st, isActiveHost, isProbed, isOnline, isOffline };
+  });
+
+  const onlineGroup = [];
+  const offlineGroup = [];
+  enriched.forEach((item) => {
+    if (item.isOffline) {
+      offlineGroup.push(item);
+    } else {
+      onlineGroup.push(item);
+    }
+  });
+  onlineGroup.sort((a, b) => {
+    if (a.isActiveHost !== b.isActiveHost) return a.isActiveHost ? -1 : 1;
+    if (a.isOnline !== b.isOnline) return a.isOnline ? -1 : 1;
+    return 0;
+  });
+
+  const appendCard = (item) => {
+    const { p, st, isActiveHost, isOnline, isOffline } = item;
+
+    const row = document.createElement("div");
+    row.className = `device-card${isActiveHost ? " is-active" : ""}${isOffline ? " is-offline" : ""}`;
+    row.onclick = () => openDeviceDetailCardModal(p);
+
+    const leftWrap = document.createElement("div");
+    leftWrap.className = "device-card-left";
+
+    const thumbWrap = document.createElement("div");
+    thumbWrap.className = "device-thumb-wrap";
+    const thumbImg = document.createElement("img");
+    thumbImg.className = "device-thumb-img";
+    thumbImg.alt = p.name || "桌面预览";
+    thumbImg.src = wallpapers[p.id] || DEFAULT_WIN_WALLPAPER_URL;
+    thumbWrap.appendChild(thumbImg);
+
+    if (isOnline) {
+      const pill = document.createElement("span");
+      pill.className = "device-status-pill is-online";
+      pill.innerHTML = `<span class="dot dot-success"></span><span>在线</span>`;
+      thumbWrap.appendChild(pill);
+    }
+    leftWrap.appendChild(thumbWrap);
+
+    const info = document.createElement("div");
+    info.className = "client-info-col";
+
+    const titleRow = document.createElement("div");
+    titleRow.className = "client-title-row";
+
+    const effHostOS = resolveProfileHostOS(p, st);
+    const osBadge = document.createElement("span");
+    osBadge.className = `device-os-badge${effHostOS === "darwin" ? " is-mac" : ""}`;
+    osBadge.innerHTML = hostOsSvgIcon(effHostOS, 11);
+    titleRow.appendChild(osBadge);
+
+    const nameEl = document.createElement("span");
+    nameEl.className = "client-name";
+    nameEl.textContent = p.name || hostOsDisplayName(effHostOS);
+    titleRow.appendChild(nameEl);
+
+    const isStream = p.sessionProtocol === "DIRECT_STREAM";
+
+    if (isActiveHost) {
+      const liveTag = document.createElement("span");
+      liveTag.className = "tag tag-success";
+      liveTag.textContent = "连接中";
+      titleRow.appendChild(liveTag);
+    } else if (isOnline) {
+      const visibleCtrls = visibleControllersForHost(st?.activeControllers, currentClientSnap?.localFingerprint || "", isActiveHost);
+      const badgeText = formatControlledBadge(visibleCtrls, currentClientSnap?.localFingerprint || "");
+      if (badgeText) {
+        const ctrlTag = document.createElement("span");
+        ctrlTag.className = "tag tag-controlled";
+        const iconSpan = document.createElement("span");
+        iconSpan.style.display = "inline-flex";
+        iconSpan.style.alignItems = "center";
+        iconSpan.innerHTML = controlledSvgIcon(12);
+        const txtSpan = document.createElement("span");
+        txtSpan.textContent = badgeText;
+        ctrlTag.appendChild(iconSpan);
+        ctrlTag.appendChild(txtSpan);
+        titleRow.appendChild(ctrlTag);
+      }
+    }
+
+    const meta = document.createElement("div");
+    meta.className = "client-meta";
+    const metaText = document.createElement("span");
+    metaText.className = "muted";
+    metaText.textContent = formatDeviceListSummary(p, st, isOnline, isOffline);
+    meta.appendChild(metaText);
+
+    info.appendChild(titleRow);
+    info.appendChild(meta);
+    leftWrap.appendChild(info);
+
+    const chevron = document.createElement("span");
+    chevron.className = "device-row-chevron";
+    chevron.setAttribute("aria-hidden", "true");
+    chevron.innerHTML = `<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"></polyline></svg>`;
+
+    row.appendChild(leftWrap);
+    row.appendChild(chevron);
+    listEl.appendChild(row);
+  };
+
+  if (onlineGroup.length > 0) {
+    const hdr = document.createElement("div");
+    hdr.className = "device-group-header";
+    hdr.textContent = `在线设备 ${onlineGroup.filter((x) => x.isOnline).length || onlineGroup.length}`;
+    listEl.appendChild(hdr);
+    onlineGroup.forEach(appendCard);
+  }
+
+  if (offlineGroup.length > 0) {
+    const hdr = document.createElement("div");
+    hdr.className = "device-group-header is-offline";
+    hdr.textContent = `离线设备 ${offlineGroup.length}`;
+    listEl.appendChild(hdr);
+    offlineGroup.forEach(appendCard);
+  }
+}
+
+function setPairRemoteMode(mode) {
+  pairRemoteMode = mode === "qr" ? "qr" : "pin";
+  document.querySelectorAll("#pairModeChips .chip").forEach((c) => {
+    c.classList.toggle("selected", c.dataset.mode === pairRemoteMode);
+  });
+  document.getElementById("pairPinSection").classList.toggle("hidden", pairRemoteMode !== "pin");
+  document.getElementById("pairQrSection").classList.toggle("hidden", pairRemoteMode !== "qr");
+  document.getElementById("pairRemoteErrorBanner").classList.add("hidden");
+}
+
+function openPairRemoteModal() {
+  setPairRemoteMode("pin");
+  document.getElementById("pairDeviceNameInput").value = currentClientSnap?.localDeviceName || "";
+  document.getElementById("pairPinInput").value = "";
+  document.getElementById("pairQrInput").value = "";
+
+  if (Array.isArray(currentClientSnap?.relayPool)) {
+    currentRelayPool = currentClientSnap.relayPool;
+  }
+  const defIds = Array.isArray(currentClientSnap?.defaultPairRelayIds) && currentClientSnap.defaultPairRelayIds.length > 0
+    ? currentClientSnap.defaultPairRelayIds
+    : currentRelayPool.map((e) => e.id);
+  const validSet = new Set(currentRelayPool.map((e) => e.id));
+  selectedPairRelayIds = defIds.filter((id) => validSet.has(id));
+
+  document.getElementById("pairServerInput").value = "";
+  document.getElementById("pairPortInput").value = "34880";
+  document.getElementById("pairServerRow").classList.add("hidden");
+  document.getElementById("pairToggleServerBtn").textContent = "临时补充其他中转地址";
+  refreshAllRelaySelectors();
+  updatePairServerSummaryHint();
+
+  document.getElementById("pairRemoteStatusBanner").classList.add("hidden");
+  document.getElementById("pairRemoteErrorBanner").classList.add("hidden");
+  document.getElementById("pairRemoteModal").classList.remove("hidden");
+  setTimeout(() => document.getElementById("pairPinInput").focus(), 40);
+}
+
+function closePairRemoteModal() {
+  if (pairRemoteInFlight) return;
+  document.getElementById("pairRemoteModal").classList.add("hidden");
+}
+
+const REMOTE_EDITOR_SECTION_TITLES = {
+  DISPLAY: "显示画质",
+  INPUT: "键鼠触控",
+  SECURITY: "安全隐私",
+  NETWORK: "网络线路",
+  MORE: "更多设置",
+};
+
+function openRemoteEditorModal(existingProfile = null, sectionKey = "ALL") {
+  const isNew = !existingProfile;
+  const p = existingProfile || {
+    id: "",
+    name: "",
+    host: "",
+    port: 3389,
+    streamPort: 34890,
+    username: "",
+    password: "",
+    unlockPassword: "",
+    domain: "",
+    sessionProtocol: "RDP",
+    transportMode: "P2P_FIRST",
+    autoSwitchRelay: true,
+    aggressivePunch: true,
+    tunnelServer: currentClientSnap?.suggestedServer || currentSnapshot?.config?.serverAddr || "",
+    relayServers: currentSnapshot?.config?.relayServers || null,
+    tunnelPort: 34880,
+    tunnelRoom: "win-pc",
+    tunnelToken: "",
+    tunnelServerToken: "",
+    peerCertFingerprint: "",
+    fullscreen: true,
+    width: 0,
+    height: 0,
+    scalePercent: 0,
+    redirectAudio: true,
+    redirectClipboard: true,
+    dynamicResolution: true,
+    interceptSystemKeys: true,
+    streamFps: 60,
+    targetBitrateMbps: 0,
+    preferHevc: true,
+    useVirtualDisplay: true,
+    privacyScreen: false,
+    autoUnlockWindows: true,
+    lockOnDisconnect: false,
+    blockHostInput: false,
+  };
+
+  const liveSt = currentClientSnap?.hostStatuses?.[p.id];
+  const resolvedHostOS = resolveProfileHostOS(p, liveSt);
+  const fallbackHostName = hostOsDisplayName(resolvedHostOS);
+  editingRemoteProfileId = p.id || "";
+  editingRemoteSection = isNew || !REMOTE_EDITOR_SECTION_TITLES[sectionKey] ? "ALL" : sectionKey;
+  const edTitleEl = document.getElementById("remoteEditorTitle");
+  if (isNew) {
+    edTitleEl.textContent = "手动添加远端电脑";
+  } else if (editingRemoteSection !== "ALL") {
+    edTitleEl.textContent = `${REMOTE_EDITOR_SECTION_TITLES[editingRemoteSection]} · ${p.name || p.tunnelRoom || fallbackHostName}`;
+  } else {
+    edTitleEl.textContent = `编辑配置 · ${p.name || fallbackHostName}`;
+  }
+  const delBtn = document.getElementById("remoteEditorDeleteBtn");
+  const edHint = document.getElementById("remoteEditorHint");
+  if (delBtn) delBtn.classList.toggle("hidden", isNew || editingRemoteSection !== "ALL");
+  if (edHint) edHint.classList.toggle("hidden", !isNew);
+  document.getElementById("reNameInput").value = p.name || "";
+  document.getElementById("reUsernameInput").value = p.username || "";
+  document.getElementById("reDomainInput").value = p.domain || "";
+  document.getElementById("rePasswordInput").value = p.password || "";
+  document.getElementById("rePasswordInput").type = "password";
+  document.getElementById("reTogglePassBtn").textContent = "显示";
+  document.getElementById("reUnlockPasswordInput").value = p.unlockPassword || "";
+  document.getElementById("reUnlockPasswordInput").type = "password";
+  document.getElementById("reToggleUnlockPassBtn").textContent = "显示";
+
+  const initialIsStream = resolvedHostOS === "darwin" || p.sessionProtocol === "DIRECT_STREAM";
+  editorState = {
+    hostOS: resolvedHostOS,
+    sessionProtocol: initialIsStream ? "DIRECT_STREAM" : "RDP",
+    transportMode: (initialIsStream && p.transportMode === "DIRECT_TCP") ? "P2P_FIRST" : (p.transportMode || "P2P_FIRST"),
+    fullscreen: p.fullscreen !== false,
+    width: Number(p.width) || 0,
+    height: Number(p.height) || 0,
+    scalePercent: Number(p.scalePercent) || 0,
+    streamFps: Number(p.streamFps) || 60,
+    targetBitrateMbps: Number(p.targetBitrateMbps) || 0,
+    preferHevc: p.preferHevc !== false,
+    rdpPort: Number(p.port) || 3389,
+    streamPort: Number(p.streamPort) || 34890,
+    tunnelAdvOpen: isNew || !(p.peerCertFingerprint && p.tunnelToken),
+  };
+
+  document.getElementById("reAutoSwitchCheck").checked = p.autoSwitchRelay !== false;
+  document.getElementById("reAggressivePunchCheck").checked = p.aggressivePunch !== false;
+  if (Array.isArray(currentClientSnap?.relayPool)) {
+    currentRelayPool = currentClientSnap.relayPool;
+  }
+  if (isNew) {
+    const defIds = Array.isArray(currentClientSnap?.defaultPairRelayIds) && currentClientSnap.defaultPairRelayIds.length > 0
+      ? currentClientSnap.defaultPairRelayIds
+      : currentRelayPool.map((e) => e.id);
+    const validSet = new Set(currentRelayPool.map((e) => e.id));
+    selectedReRelayIds = defIds.filter((id) => validSet.has(id));
+  } else {
+    selectedReRelayIds = resolveMatchedPoolIDsFromProfile(p, currentRelayPool);
+  }
+  refreshAllRelaySelectors();
+  document.getElementById("reTunnelRoomInput").value = p.tunnelRoom || "win-pc";
+  document.getElementById("reTunnelTokenInput").value = p.tunnelToken || "";
+  document.getElementById("rePeerFpInput").value = p.peerCertFingerprint || "";
+  const cleanInitialHost =
+    editorState.transportMode !== "DIRECT_TCP" &&
+    isHostMirroringTunnelServer(p.host, p.tunnelServer, p.tunnelPort)
+      ? ""
+      : (p.host || "");
+  document.getElementById("reHostInput").value = cleanInitialHost;
+  document.getElementById("rePortInput").value = String(
+    editorState.sessionProtocol === "DIRECT_STREAM" ? editorState.streamPort : editorState.rdpPort
+  );
+
+  document.getElementById("reDynResCheck").checked = p.dynamicResolution !== false;
+  document.getElementById("reInterceptKeysCheck").checked = p.interceptSystemKeys !== false;
+  document.getElementById("reAudioCheck").checked = p.redirectAudio !== false;
+  document.getElementById("reClipCheck").checked = p.redirectClipboard !== false;
+  document.getElementById("reVirtualDisplayCheck").checked = p.useVirtualDisplay !== false;
+  document.getElementById("rePrivacyScreenCheck").checked = Boolean(p.privacyScreen) && (p.useVirtualDisplay !== false);
+  document.getElementById("reAutoUnlockCheck").checked = p.autoUnlockWindows !== false;
+  document.getElementById("reLockOnDisconnectCheck").checked = Boolean(p.lockOnDisconnect);
+  document.getElementById("reBlockHostInputCheck").checked = Boolean(p.blockHostInput);
+
+  reControlledExpanded = true;
+  kickingSessionId = "";
+  syncRemoteEditorUI();
+  if (editingRemoteSection === "ALL") {
+    renderControlledStatusPanel(isNew ? "" : p.id, "re");
+  } else {
+    document.getElementById("reControlledPanel")?.classList.add("hidden");
+  }
+  const scrollBox = document.querySelector("#remoteEditorModal .modal-scroll");
+  if (scrollBox) scrollBox.scrollTop = 0;
+  document.getElementById("remoteEditorModal").classList.remove("hidden");
+}
+
+function closeRemoteEditorModal() {
+  const detailOpen = !document.getElementById("deviceDetailModal")?.classList.contains("hidden");
+  if (!detailOpen) {
+    stopControlledElapsedTimer();
+    kickingSessionId = "";
+  }
+  editingRemoteSection = "ALL";
+  document.getElementById("remoteEditorModal").classList.add("hidden");
+}
+
+function applyRemoteEditorSectionScope(sectionKey, isStream) {
+  const modal = document.getElementById("remoteEditorModal");
+  const scrollBox = modal?.querySelector(".modal-scroll");
+  if (!modal || !scrollBox) return;
+
+  let rdpNotice = document.getElementById("reSecurityRdpNotice");
+  if (sectionKey === "ALL" || !REMOTE_EDITOR_SECTION_TITLES[sectionKey]) {
+    modal.querySelectorAll(".section-filtered-out").forEach((el) => {
+      el.classList.remove("section-filtered-out");
+    });
+    if (rdpNotice) rdpNotice.classList.add("section-filtered-out");
+    return;
+  }
+
+  const allowed = new Set();
+  const allow = (el) => {
+    if (el) allowed.add(el);
+  };
+  if (sectionKey === "DISPLAY") {
+    allow(document.getElementById("reDisplayModeChips")?.closest(".field"));
+    allow(document.getElementById("reResolutionChips")?.closest(".field"));
+    allow(document.getElementById("reScaleChips")?.closest(".field"));
+    allow(document.getElementById("reStreamQualitySection"));
+    allow(document.getElementById("reDynResRow"));
+    allow(document.getElementById("reStreamBehaviorSection"));
+  } else if (sectionKey === "INPUT") {
+    allow(document.getElementById("reInterceptKeysCheck")?.closest(".switch-row"));
+  } else if (sectionKey === "SECURITY") {
+    allow(document.getElementById("reStreamBehaviorSection"));
+    if (!isStream) {
+      if (!rdpNotice) {
+        rdpNotice = document.createElement("div");
+        rdpNotice.id = "reSecurityRdpNotice";
+        rdpNotice.className = "inline-banner warn";
+        rdpNotice.textContent = "隐私屏、锁屏自动解锁、断开后自动锁屏及阻止被控端输入仅在「视频串流」模式下生效；如需修改 RDP 登录密码，请前往「网络线路」。";
+        scrollBox.prepend(rdpNotice);
+      }
+      rdpNotice.classList.remove("hidden");
+      allow(rdpNotice);
+    }
+  } else if (sectionKey === "NETWORK") {
+    allow(document.getElementById("reProtocolChips")?.closest(".field"));
+    allow(document.getElementById("reRdpCredSection"));
+    allow(document.getElementById("reTransportChips")?.closest(".field"));
+    allow(document.getElementById("reAutoSwitchRow"));
+    allow(document.getElementById("reAggressivePunchRow"));
+    allow(document.getElementById("reTunnelSection"));
+    allow(document.getElementById("reDirectTcpSection"));
+  } else if (sectionKey === "MORE") {
+    allow(document.getElementById("reNameInput")?.closest(".field"));
+    allow(document.getElementById("reAudioCheck")?.closest(".switch-row"));
+    allow(document.getElementById("reClipCheck")?.closest(".switch-row"));
+  }
+
+  Array.from(scrollBox.children).forEach((child) => {
+    child.classList.toggle("section-filtered-out", !allowed.has(child));
+  });
+
+  const behSec = document.getElementById("reStreamBehaviorSection");
+  const vddRow = document.getElementById("reVirtualDisplayCheck")?.closest(".switch-row");
+  if (behSec) {
+    Array.from(behSec.children).forEach((child) => {
+      if (sectionKey === "DISPLAY") {
+        child.classList.toggle("section-filtered-out", child !== vddRow);
+      } else if (sectionKey === "SECURITY") {
+        child.classList.toggle("section-filtered-out", child === vddRow);
+      } else {
+        child.classList.remove("section-filtered-out");
+      }
+    });
+  }
+}
+
+function syncRemoteEditorUI() {
+  const isMacTarget = editorState.hostOS === "darwin";
+  if (isMacTarget) {
+    editorState.sessionProtocol = "DIRECT_STREAM";
+  }
+  const isStream = editorState.sessionProtocol === "DIRECT_STREAM";
+  if (isStream && editorState.transportMode === "DIRECT_TCP") {
+    editorState.transportMode = "P2P_FIRST";
+  }
+  const userBlank = !document.getElementById("reUsernameInput").value.trim();
+  const passBlank = !document.getElementById("rePasswordInput").value;
+  const unlockPassBlank = !document.getElementById("reUnlockPasswordInput").value;
+  const autoUnlock = document.getElementById("reAutoUnlockCheck").checked;
+  document.getElementById("reRdpCredSection").classList.toggle("hidden", isStream);
+  document.getElementById("reCredHint").classList.toggle("hidden", isStream || !(userBlank || passBlank));
+  document.getElementById("reVirtualDisplayRow")?.classList.remove("hidden");
+  document.getElementById("rePrivacyScreenRow")?.classList.remove("hidden");
+  document.getElementById("reAutoUnlockRow")?.classList.remove("hidden");
+  document.getElementById("reUnlockPassField").classList.toggle("hidden", !autoUnlock);
+  document.getElementById("reStreamUnlockHint").classList.toggle("hidden", !isStream || !(autoUnlock && unlockPassBlank));
+  const auTitle = document.getElementById("reAutoUnlockTitle");
+  const auSub = document.getElementById("reAutoUnlockSub");
+  const auLbl = document.getElementById("reUnlockPassLabel");
+  const auInp = document.getElementById("reUnlockPasswordInput");
+  const lockSub = document.getElementById("reLockOnDiscSub");
+  if (auTitle) auTitle.textContent = isMacTarget ? "连接时自动解锁 Mac" : "连接时自动解锁 Windows";
+  if (auSub) {
+    auSub.textContent = isMacTarget
+      ? "检测到 Mac 锁屏或开机未登录界面时自动输入下方登录密码解锁"
+      : "检测到锁屏界面时自动输入下方填写的锁屏 PIN / 解锁密码";
+  }
+  if (auLbl) auLbl.textContent = isMacTarget ? "Mac 登录 / 锁屏密码" : "Windows 锁屏解锁 PIN / 密码";
+  if (auInp) auInp.placeholder = isMacTarget ? "填写 Mac 系统登录或锁屏密码" : "填写 Windows Hello PIN 或锁屏密码";
+  if (lockSub) {
+    lockSub.textContent = isMacTarget
+      ? "主动关闭或掉线超时后恢复屏幕并锁定被控端 Mac"
+      : "主动关闭或掉线超时后恢复屏幕并锁定被控端 Windows";
+  }
+  const vddSub = document.getElementById("reVirtualDisplaySub");
+  if (vddSub) {
+    vddSub.textContent = isMacTarget
+      ? "通过 macOS 原生虚拟显示器创建匹配目标比例的 HiDPI 桌面，断开自动销毁"
+      : "创建匹配目标分辨率的虚拟屏幕以 1:1 对齐画面";
+  }
+  const privSub = document.getElementById("rePrivacyScreenSub");
+  if (privSub) {
+    privSub.textContent = isMacTarget
+      ? "串流时黑色遮罩覆盖 Mac 物理屏幕并锁住光标，断开自动恢复（自动开启虚拟显示器）"
+      : "串流时自动熄灭被控端物理显示器，断开自动恢复（自动开启虚拟显示器）";
+  }
+
+  const edSub = document.getElementById("remoteEditorSubtitle");
+  if (edSub) {
+    edSub.textContent = isMacTarget
+      ? "隧道凭据、显示参数与串流配置"
+      : "隧道凭据、RDP 登录信息与显示配置";
+  }
+  const intSub = document.getElementById("reInterceptKeysSub");
+  if (intSub) {
+    intSub.textContent = isMacTarget
+      ? "远控窗口位于前台并获得焦点时接管 Cmd / Option+Tab 等组合键，切出焦点或按 Ctrl+Alt 临时关闭"
+      : "远控窗口位于前台并获得焦点时接管 Win / Alt+Tab / Alt+F4 等组合键，切出焦点或按 Ctrl+Alt 临时关闭";
+  }
+  const clipSub = document.getElementById("reClipSub");
+  if (clipSub) {
+    clipSub.textContent = isMacTarget
+      ? "允许本机与被控端 Mac 双向同步剪贴板"
+      : "允许本机与被控端 Windows 双向同步剪贴板";
+  }
+
+  document.querySelectorAll("#reProtocolChips .chip").forEach((c) => {
+    const hidden = isMacTarget && c.dataset.val === "RDP";
+    c.classList.toggle("hidden", hidden);
+    c.disabled = hidden;
+    c.classList.toggle("is-disabled", false);
+    c.title = "";
+    c.classList.toggle("selected", c.dataset.val === editorState.sessionProtocol);
+  });
+  document.querySelectorAll("#reTransportChips .chip").forEach((c) => {
+    if (c.dataset.val === "DIRECT_TCP") {
+      c.classList.toggle("hidden", isStream);
+    }
+    c.classList.toggle("selected", c.dataset.val === editorState.transportMode);
+  });
+  const isDirectTcp = !isStream && editorState.transportMode === "DIRECT_TCP";
+  document.getElementById("reAutoSwitchRow").classList.toggle("hidden", editorState.transportMode !== "P2P_FIRST");
+  document.getElementById("reAggressivePunchRow").classList.toggle("hidden", editorState.transportMode !== "P2P_FIRST");
+  document.getElementById("reTunnelSection").classList.toggle("hidden", isDirectTcp);
+  document.getElementById("reDirectTcpSection").classList.toggle("hidden", !isDirectTcp);
+  document.getElementById("rePortLabel").textContent = "RDP 端口 (默认 3389)";
+
+  document.getElementById("reDisplaySectionTitle").textContent = isStream
+    ? "画质与显示（串流）"
+    : "画质与显示（RDP）";
+  document.getElementById("reScaleLabel").textContent = isStream
+    ? "显示缩放（默认表示保持被控端设置）"
+    : "显示缩放";
+  document.getElementById("reStreamQualitySection").classList.toggle("hidden", !isStream);
+  document.getElementById("reStreamBehaviorSection").classList.toggle("hidden", !isStream);
+  document.getElementById("reDynResRow").classList.toggle("hidden", isStream);
+  document.getElementById("reAudioSub").textContent = isStream
+    ? "将被控端声音转发至本机播放"
+    : "对应 Windows RDP 音频模式 audiomode:0";
+
+  const vddOn = document.getElementById("reVirtualDisplayCheck").checked;
+  const privChk = document.getElementById("rePrivacyScreenCheck");
+  privChk.disabled = !isStream;
+  if (!vddOn) privChk.checked = false;
+
+  const hasPinnedFP = Boolean(document.getElementById("rePeerFpInput").value.trim());
+  document.getElementById("reTunnelSummaryTitle").textContent = hasPinnedFP
+    ? "已自动绑定配对凭据与 mTLS 证书"
+    : "隧道连接凭据";
+  document.getElementById("reTunnelAdvancedFields").classList.toggle("hidden", !editorState.tunnelAdvOpen);
+  document.getElementById("reTunnelToggleAdvBtn").textContent = editorState.tunnelAdvOpen ? "收起高级凭据" : "展开高级凭据";
+
+  document.querySelectorAll("#reDisplayModeChips .chip").forEach((c) => {
+    c.classList.toggle("selected", (c.dataset.val === "true") === editorState.fullscreen);
+  });
+  document.querySelectorAll("#reResolutionChips .chip").forEach((c) => {
+    const cw = Number(c.dataset.w) || 0;
+    const ch = Number(c.dataset.h) || 0;
+    c.classList.toggle("selected", cw === editorState.width && ch === editorState.height);
+  });
+  document.querySelectorAll("#reScaleChips .chip").forEach((c) => {
+    const val = Number(c.dataset.val) || 0;
+    c.classList.toggle("selected", val === editorState.scalePercent);
+  });
+  document.querySelectorAll("#reStreamFpsChips .chip").forEach((c) => {
+    c.classList.toggle("selected", Number(c.dataset.val) === editorState.streamFps);
+  });
+  document.querySelectorAll("#reStreamBitrateChips .chip").forEach((c) => {
+    c.classList.toggle("selected", Number(c.dataset.val) === editorState.targetBitrateMbps);
+  });
+  document.querySelectorAll("#reStreamCodecChips .chip").forEach((c) => {
+    c.classList.toggle("selected", (c.dataset.val === "true") === editorState.preferHevc);
+  });
+
+  applyRemoteEditorSectionScope(editingRemoteSection, isStream);
+}
+
+function wireRemoteClientEvents() {
+  const toggleDetailsBtn = document.getElementById("toggleRemoteDetailsBtn");
+  if (toggleDetailsBtn) {
+    toggleDetailsBtn.onclick = () => {
+      remoteDetailsExpanded = !remoteDetailsExpanded;
+      syncActiveRemoteDetailsVisibility();
+    };
+  }
+
+  document.getElementById("refreshRemoteStatusBtn")?.addEventListener("click", () => {
+    void probeRemoteHosts(true);
+  });
+
+  document.getElementById("openPairRemoteBtn").onclick = openPairRemoteModal;
+
+  document.getElementById("reopenRdpBtn").onclick = async (e) => {
+    const btn = e.currentTarget;
+    btn.disabled = true;
+    try {
+      const next = await appApi().ReopenRemoteRDPWindow();
+      currentClientSnap = next;
+      renderRemoteClientUI(next);
+      showToast("已重新打开 Windows RDP 窗口");
+    } catch (err) {
+      showToast(`打开失败：${err?.message || err}`, true);
+    } finally {
+      btn.disabled = false;
+    }
+  };
+  document.getElementById("disconnectRemoteBtn").onclick = async (e) => {
+    const btn = e.currentTarget;
+    btn.disabled = true;
+    try {
+      const next = await appApi().DisconnectRemoteClient();
+      currentClientSnap = next;
+      renderRemoteClientUI(next);
+      showToast("已断开远程桌面连接");
+    } catch (err) {
+      showToast(`断开失败：${err?.message || err}`, true);
+    } finally {
+      btn.disabled = false;
+    }
+  };
+
+  // Pairing modal handlers
+  document.querySelectorAll("#pairModeChips .chip").forEach((c) => {
+    c.onclick = () => {
+      if (!pairRemoteInFlight) setPairRemoteMode(c.dataset.mode);
+    };
+  });
+  document.getElementById("pairPinInput").addEventListener("input", (e) => {
+    e.currentTarget.value = e.currentTarget.value
+      .toUpperCase()
+      .replace(/[^0-9A-Z-\s]/g, "")
+      .slice(0, 16);
+  });
+  document.getElementById("pairToggleServerBtn").onclick = () => {
+    const row = document.getElementById("pairServerRow");
+    const open = row.classList.contains("hidden");
+    row.classList.toggle("hidden", !open);
+    document.getElementById("pairToggleServerBtn").textContent = open ? "收起临时地址" : "临时补充其他中转地址";
+  };
+  document.getElementById("pairServerInput").addEventListener("input", updatePairServerSummaryHint);
+  document.getElementById("pairGoSettingsBtn").onclick = () => {
+    closePairRemoteModal();
+    switchTab("advanced");
+    if (currentRelayPool.length === 0) {
+      relayPoolEditor.addDraftRow();
+    }
+  };
+  document.getElementById("reGoSettingsBtn").onclick = () => {
+    closeRemoteEditorModal();
+    switchTab("advanced");
+    if (currentRelayPool.length === 0) {
+      relayPoolEditor.addDraftRow();
+    }
+  };
+  document.getElementById("pairRemoteCloseBtn").onclick = closePairRemoteModal;
+  document.getElementById("pairRemoteCancelBtn").onclick = closePairRemoteModal;
+  document.getElementById("pairRemoteOpenManualBtn").onclick = () => {
+    closePairRemoteModal();
+    openRemoteEditorModal(null);
+  };
+  document.getElementById("pairRemoteSubmitBtn").onclick = async () => {
+    if (pairRemoteInFlight) return;
+    const statusBanner = document.getElementById("pairRemoteStatusBanner");
+    const errBanner = document.getElementById("pairRemoteErrorBanner");
+    const submitBtn = document.getElementById("pairRemoteSubmitBtn");
+    errBanner.classList.add("hidden");
+
+    const devName = document.getElementById("pairDeviceNameInput").value.trim();
+    const req = {
+      deviceName: devName,
+      pinCode: "",
+      qrUri: "",
+      serverAddr: "",
+      serverPort: Number(document.getElementById("pairPortInput").value) || 34880,
+      relayPoolIds: [],
+      timeoutMs: 20000,
+    };
+    if (pairRemoteMode === "qr") {
+      req.qrUri = document.getElementById("pairQrInput").value.trim();
+      if (!req.qrUri) {
+        errBanner.textContent = "请先粘贴被控电脑的 beyondbridge://pair?... 二维码内容";
+        errBanner.classList.remove("hidden");
+        return;
+      }
+    } else {
+      req.pinCode = document.getElementById("pairPinInput").value.replace(/[^0-9A-Za-z]/g, "").toUpperCase();
+      if (req.pinCode.length < 8 || req.pinCode.length > 12) {
+        errBanner.textContent = "请输入完整的配对码";
+        errBanner.classList.remove("hidden");
+        return;
+      }
+      req.relayPoolIds = [...selectedPairRelayIds];
+      req.serverAddr = document.getElementById("pairServerInput").value.trim();
+    }
+
+    pairRemoteInFlight = true;
+    submitBtn.disabled = true;
+    submitBtn.textContent = "配对中...";
+    statusBanner.classList.remove("hidden");
+    try {
+      const res = await appApi().PairRemoteHost(req);
+      currentClientSnap = res.snapshot;
+      renderRemoteClientUI(res.snapshot);
+      pairRemoteInFlight = false;
+      closePairRemoteModal();
+      void probeRemoteHosts(true);
+      showToast(`✅ 已配对「${res.profile.name}」并完成证书锁定`);
+      if (!res.profile.username) {
+        openRemoteEditorModal(res.profile);
+      }
+    } catch (err) {
+      errBanner.textContent = String(err?.message || err);
+      errBanner.classList.remove("hidden");
+    } finally {
+      pairRemoteInFlight = false;
+      submitBtn.disabled = false;
+      submitBtn.textContent = "开始配对";
+      statusBanner.classList.add("hidden");
+    }
+  };
+
+  // Remote host editor handlers
+  document.getElementById("reUsernameInput").addEventListener("input", syncRemoteEditorUI);
+  document.getElementById("rePasswordInput").addEventListener("input", syncRemoteEditorUI);
+  document.getElementById("reUnlockPasswordInput").addEventListener("input", syncRemoteEditorUI);
+  document.getElementById("reTogglePassBtn").onclick = (e) => {
+    const inp = document.getElementById("rePasswordInput");
+    const show = inp.type === "password";
+    inp.type = show ? "text" : "password";
+    e.currentTarget.textContent = show ? "隐藏" : "显示";
+  };
+  document.getElementById("reToggleUnlockPassBtn").onclick = (e) => {
+    const inp = document.getElementById("reUnlockPasswordInput");
+    const show = inp.type === "password";
+    inp.type = show ? "text" : "password";
+    e.currentTarget.textContent = show ? "隐藏" : "显示";
+  };
+  document.querySelectorAll("#reProtocolChips .chip").forEach((c) => {
+    c.onclick = () => {
+      if (editorState.hostOS === "darwin" && c.dataset.val === "RDP") {
+        showToast("macOS 被控端仅支持串流模式 (DirectStream)");
+        return;
+      }
+      const prevIsStream = editorState.sessionProtocol === "DIRECT_STREAM";
+      const curPort = Number(document.getElementById("rePortInput").value);
+      if (curPort > 0 && !prevIsStream) {
+        editorState.rdpPort = curPort;
+      }
+      editorState.sessionProtocol = c.dataset.val === "DIRECT_STREAM" ? "DIRECT_STREAM" : "RDP";
+      if (editorState.sessionProtocol === "DIRECT_STREAM" && editorState.transportMode === "DIRECT_TCP") {
+        editorState.transportMode = "P2P_FIRST";
+      }
+      document.getElementById("rePortInput").value = String(editorState.rdpPort || 3389);
+      syncRemoteEditorUI();
+    };
+  });
+  document.querySelectorAll("#reTransportChips .chip").forEach((c) => {
+    c.onclick = () => {
+      if (editorState.sessionProtocol === "DIRECT_STREAM" && c.dataset.val === "DIRECT_TCP") {
+        return;
+      }
+      editorState.transportMode = c.dataset.val;
+      if (c.dataset.val === "DIRECT_TCP") {
+        const curHost = document.getElementById("reHostInput").value.trim();
+        const byId = new Map(currentRelayPool.map((e) => [e.id, e]));
+        const curSrv = selectedReRelayIds.map((id) => byId.get(id)?.addr || "").filter(Boolean).join(",");
+        if (isHostMirroringTunnelServer(curHost, curSrv, 34880)) {
+          document.getElementById("reHostInput").value = "";
+        }
+      }
+      syncRemoteEditorUI();
+    };
+  });
+  document.getElementById("reTunnelToggleAdvBtn").onclick = () => {
+    editorState.tunnelAdvOpen = !editorState.tunnelAdvOpen;
+    syncRemoteEditorUI();
+  };
+  document.getElementById("reClearFpBtn").onclick = () => {
+    document.getElementById("rePeerFpInput").value = "";
+    syncRemoteEditorUI();
+  };
+  document.querySelectorAll("#reDisplayModeChips .chip").forEach((c) => {
+    c.onclick = () => {
+      editorState.fullscreen = c.dataset.val === "true";
+      syncRemoteEditorUI();
+    };
+  });
+  document.querySelectorAll("#reResolutionChips .chip").forEach((c) => {
+    c.onclick = () => {
+      editorState.width = Number(c.dataset.w) || 0;
+      editorState.height = Number(c.dataset.h) || 0;
+      syncRemoteEditorUI();
+    };
+  });
+  document.querySelectorAll("#reScaleChips .chip").forEach((c) => {
+    c.onclick = () => {
+      editorState.scalePercent = Number(c.dataset.val) || 0;
+      syncRemoteEditorUI();
+    };
+  });
+  document.querySelectorAll("#reStreamFpsChips .chip").forEach((c) => {
+    c.onclick = () => {
+      editorState.streamFps = Number(c.dataset.val) || 60;
+      syncRemoteEditorUI();
+    };
+  });
+  document.querySelectorAll("#reStreamBitrateChips .chip").forEach((c) => {
+    c.onclick = () => {
+      editorState.targetBitrateMbps = Number(c.dataset.val) || 0;
+      syncRemoteEditorUI();
+    };
+  });
+  document.querySelectorAll("#reStreamCodecChips .chip").forEach((c) => {
+    c.onclick = () => {
+      editorState.preferHevc = c.dataset.val === "true";
+      syncRemoteEditorUI();
+    };
+  });
+  document.getElementById("reVirtualDisplayCheck").addEventListener("change", syncRemoteEditorUI);
+  document.getElementById("rePrivacyScreenCheck").addEventListener("change", (event) => {
+    if (event.target.checked) document.getElementById("reVirtualDisplayCheck").checked = true;
+    syncRemoteEditorUI();
+  });
+  document.getElementById("reAutoUnlockCheck").addEventListener("change", syncRemoteEditorUI);
+
+  document.getElementById("reControlledToggle")?.addEventListener("click", () => {
+    reControlledExpanded = !reControlledExpanded;
+    if (editingRemoteProfileId) {
+      renderControlledStatusPanel(editingRemoteProfileId, "re");
+    }
+  });
+  document.getElementById("ddControlledToggle")?.addEventListener("click", () => {
+    ddControlledExpanded = !ddControlledExpanded;
+    if (detailCardProfileId) {
+      renderControlledStatusPanel(detailCardProfileId, "dd");
+    }
+  });
+
+  const ddModal = document.getElementById("deviceDetailModal");
+  ddModal?.addEventListener("click", (ev) => {
+    if (ev.target === ddModal) {
+      closeDeviceDetailCardModal();
+    }
+  });
+  document.getElementById("ddCloseBtn")?.addEventListener("click", closeDeviceDetailCardModal);
+  const triggerHeroConnect = () => {
+    if (ddConnectInFlight || ddFileConnecting) return;
+    const p = findRemoteProfileById(detailCardProfileId);
+    if (!p) return;
+    const sess = currentClientSnap?.session || {};
+    const isActiveHost = Boolean(sess.active && sess.profileId === p.id);
+    const st = currentClientSnap?.hostStatuses?.[p.id];
+    const isOnline = isActiveHost || Boolean(st?.online);
+    if (!isActiveHost && !isOnline) return;
+    void launchOrFocusRemoteProfile(p, {
+      preferReopenIfRunning: true,
+      onBusyChange: (busy) => {
+        ddConnectInFlight = busy;
+        renderDeviceDetailCard();
+      },
+      onSuccess: () => {
+        closeDeviceDetailCardModal();
+      },
+    });
+  };
+  document.getElementById("ddHeroTrigger")?.addEventListener("click", triggerHeroConnect);
+  document.getElementById("ddHeroTrigger")?.addEventListener("keydown", (ev) => {
+    if (ev.key === "Enter" || ev.key === " ") {
+      ev.preventDefault();
+      triggerHeroConnect();
+    }
+  });
+
+  const tilesRow = document.getElementById("ddTilesRow");
+  tilesRow?.addEventListener("wheel", (ev) => {
+    if (tilesRow.scrollWidth <= tilesRow.clientWidth) return;
+    const delta = Math.abs(ev.deltaY) >= Math.abs(ev.deltaX) ? ev.deltaY : ev.deltaX;
+    if (delta !== 0) {
+      ev.preventDefault();
+      tilesRow.scrollLeft += delta;
+    }
+  }, { passive: false });
+  document.querySelectorAll("#ddTilesRow .dd-tile").forEach((tileBtn) => {
+    tileBtn.addEventListener("click", () => {
+      if (ddFileConnecting) return;
+      const tile = tileBtn.dataset.tile || "";
+      if (tile === "FILE_TRANSFER") {
+        void openDeviceFileTransferFromCard();
+        return;
+      }
+      const p = findRemoteProfileById(detailCardProfileId);
+      if (p) {
+        openRemoteEditorModal(p, tile);
+      }
+    });
+  });
+
+  document.getElementById("ddDeleteBtn")?.addEventListener("click", async (e) => {
+    const p = findRemoteProfileById(detailCardProfileId);
+    if (!p || ddFileConnecting || ddConnectInFlight) return;
+    const btn = e.currentTarget;
+    if (!ddDeleteArmed) {
+      ddDeleteArmed = true;
+      btn.classList.add("is-armed");
+      btn.textContent = "确认删除";
+      if (ddDeleteArmTimer) clearTimeout(ddDeleteArmTimer);
+      ddDeleteArmTimer = setTimeout(() => {
+        resetDeviceDetailDeleteArm();
+      }, 3600);
+      return;
+    }
+    resetDeviceDetailDeleteArm();
+    btn.disabled = true;
+    try {
+      const targetName = p.name || p.tunnelRoom || "远端主机";
+      const next = await appApi().DeleteRemoteProfile(p.id);
+      currentClientSnap = next;
+      closeDeviceDetailCardModal();
+      renderRemoteClientUI(next);
+      showToast(`已删除设备：${targetName}`);
+    } catch (err) {
+      showToast(`删除失败：${err?.message || err}`, true);
+    } finally {
+      btn.disabled = false;
+    }
+  });
+  document.getElementById("takeoverCancelBtn")?.addEventListener("click", closeTakeoverConfirmModal);
+  document.getElementById("takeoverProceedBtn")?.addEventListener("click", () => {
+    const fn = pendingTakeoverConfirmFn;
+    closeTakeoverConfirmModal();
+    if (fn) void fn();
+  });
+
+  document.getElementById("remoteEditorCloseBtn").onclick = closeRemoteEditorModal;
+  document.getElementById("remoteEditorCancelBtn").onclick = closeRemoteEditorModal;
+  document.getElementById("remoteEditorDeleteBtn").onclick = async (e) => {
+    if (!editingRemoteProfileId) return;
+    const btn = e.currentTarget;
+    btn.disabled = true;
+    try {
+      const targetName = document.getElementById("reNameInput").value.trim() || "远端主机";
+      const next = await appApi().DeleteRemoteProfile(editingRemoteProfileId);
+      currentClientSnap = next;
+      renderRemoteClientUI(next);
+      closeRemoteEditorModal();
+      showToast(`已删除设备：${targetName}`);
+    } catch (err) {
+      showToast(`删除失败：${err?.message || err}`, true);
+    } finally {
+      btn.disabled = false;
+    }
+  };
+  document.getElementById("remoteEditorSaveBtn").onclick = async (e) => {
+    const btn = e.currentTarget;
+    const isStream = editorState.sessionProtocol === "DIRECT_STREAM";
+    const effectiveTransport = (isStream && editorState.transportMode === "DIRECT_TCP")
+      ? "P2P_FIRST"
+      : editorState.transportMode;
+    const byId = new Map(currentRelayPool.map((e) => [e.id, e]));
+    const selectedPoolEntries = selectedReRelayIds.map((id) => byId.get(id)).filter(Boolean);
+    if (effectiveTransport !== "DIRECT_TCP" && selectedPoolEntries.length === 0) {
+      showToast("请至少选择一个中转节点（可在「设置」中添加）", true);
+      return;
+    }
+    const relayEntries = selectedPoolEntries.map((e) => ({ addr: e.addr, token: e.token || "" }));
+    const tunnelSrvVal = relayEntries.map((e) => e.addr).join(",");
+    const tunnelPortVal = 34880;
+    const uniformRelayTok = relayEntries.length > 0 && relayEntries.every((e) => e.token === relayEntries[0].token)
+      ? relayEntries[0].token
+      : "";
+    let hostVal = document.getElementById("reHostInput").value.trim();
+    if (effectiveTransport === "DIRECT_TCP") {
+      if (!hostVal) {
+        showToast("RDP 直连模式请填写被控电脑的 IP 或域名", true);
+        document.getElementById("reHostInput").focus();
+        return;
+      }
+    } else if (isHostMirroringTunnelServer(hostVal, tunnelSrvVal, tunnelPortVal)) {
+      hostVal = "";
+    }
+
+    btn.disabled = true;
+    const typedPort = Number(document.getElementById("rePortInput").value);
+    if (typedPort > 0 && !isStream) {
+      editorState.rdpPort = typedPort;
+    }
+    const payload = {
+      id: editingRemoteProfileId,
+      name: document.getElementById("reNameInput").value.trim(),
+      host: hostVal,
+      port: editorState.rdpPort || 3389,
+      streamPort: editorState.streamPort || 34890,
+      username: document.getElementById("reUsernameInput").value.trim(),
+      password: document.getElementById("rePasswordInput").value,
+      unlockPassword: document.getElementById("reUnlockPasswordInput").value,
+      domain: document.getElementById("reDomainInput").value.trim(),
+      sessionProtocol: editorState.sessionProtocol,
+      hostOs: editorState.hostOS || "",
+      transportMode: effectiveTransport,
+      autoSwitchRelay: document.getElementById("reAutoSwitchCheck").checked,
+      aggressivePunch: document.getElementById("reAggressivePunchCheck").checked,
+      tunnelServer: tunnelSrvVal,
+      relayServers: relayEntries,
+      relayPoolIds: [...selectedReRelayIds],
+      tunnelPort: tunnelPortVal,
+      tunnelRoom: document.getElementById("reTunnelRoomInput").value.trim() || "win-pc",
+      tunnelToken: document.getElementById("reTunnelTokenInput").value,
+      tunnelServerToken: uniformRelayTok,
+      peerCertFingerprint: document.getElementById("rePeerFpInput").value.trim(),
+      fullscreen: editorState.fullscreen,
+      width: editorState.width,
+      height: editorState.height,
+      scalePercent: editorState.scalePercent,
+      redirectAudio: document.getElementById("reAudioCheck").checked,
+      redirectClipboard: document.getElementById("reClipCheck").checked,
+      dynamicResolution: document.getElementById("reDynResCheck").checked,
+      interceptSystemKeys: document.getElementById("reInterceptKeysCheck").checked,
+      streamFps: editorState.streamFps,
+      targetBitrateMbps: editorState.targetBitrateMbps,
+      preferHevc: editorState.preferHevc,
+      useVirtualDisplay: document.getElementById("reVirtualDisplayCheck").checked,
+      privacyScreen: document.getElementById("rePrivacyScreenCheck").checked,
+      autoUnlockWindows: document.getElementById("reAutoUnlockCheck").checked,
+      lockOnDisconnect: document.getElementById("reLockOnDisconnectCheck").checked,
+      blockHostInput: document.getElementById("reBlockHostInputCheck").checked,
+    };
+    try {
+      const next = await appApi().SaveRemoteProfile(payload);
+      currentClientSnap = next;
+      renderRemoteClientUI(next);
+      closeRemoteEditorModal();
+      void probeRemoteHosts(true);
+      showToast("已保存远端电脑配置");
+    } catch (err) {
+      showToast(`保存失败：${err?.message || err}`, true);
+    } finally {
+      btn.disabled = false;
+    }
+  };
+
+  document.addEventListener("keydown", (ev) => {
+    if (ev.key === "Escape") {
+      if (!document.getElementById("stopServiceConfirmModal")?.classList.contains("hidden")) {
+        closeStopServiceConfirmModal();
+        return;
+      }
+      if (!document.getElementById("takeoverConfirmModal")?.classList.contains("hidden")) {
+        closeTakeoverConfirmModal();
+        return;
+      }
+      if (!document.getElementById("remoteEditorModal")?.classList.contains("hidden")) {
+        closeRemoteEditorModal();
+        return;
+      }
+      if (!document.getElementById("deviceDetailModal")?.classList.contains("hidden")) {
+        closeDeviceDetailCardModal();
+        return;
+      }
+      closePairRemoteModal();
+      closeVddGuideModal();
+    }
+  });
+}
+
+function isUiVisibleForPolling() {
+  return windowVisible && !document.hidden;
+}
+
+function clearPollTimer() {
+  if (pollTimer) {
+    clearTimeout(pollTimer);
+    pollTimer = null;
+  }
+}
+
+function scheduleNextPoll(delayMs = null) {
+  clearPollTimer();
+  const uiVisible = isUiVisibleForPolling();
+  const hasActiveSession = Boolean(currentClientSnap?.session?.active);
+  if (!uiVisible && !hasActiveSession) {
+    // Window is hidden in system tray and no remote session is active: zero idle polling.
+    return;
+  }
+  const waitMs = delayMs != null ? delayMs : (uiVisible ? 3000 : 2500);
+  pollTimer = setTimeout(() => {
+    void runPollCycle(false);
+  }, waitMs);
+}
+
+async function runPollCycle(forceInitial = false) {
+  clearPollTimer();
+  if (pollInFlight) {
+    scheduleNextPoll(600);
+    return;
+  }
+  const uiVisible = isUiVisibleForPolling();
+  const hasActiveSession = Boolean(currentClientSnap?.session?.active);
+  if (!forceInitial && !uiVisible && !hasActiveSession) {
+    return;
+  }
+  pollInFlight = true;
+  try {
+    if (forceInitial || uiVisible) {
+      await refreshSnapshot(false);
+    }
+    if (uiVisible && (extendOpen || extendStatus?.active)) {
+      await refreshExtendStatus(false);
+    }
+    if (forceInitial || uiVisible || hasActiveSession) {
+      await refreshClientSnapshot();
+    }
+    if (uiVisible && isRemoteTabActive()) {
+      void probeRemoteHosts(forceInitial);
+    }
+    if (uiVisible && (isFilesTabActive() || fileActiveTaskCount > 0)) {
+      void refreshFileTransferQueue();
+    }
+  } finally {
+    pollInFlight = false;
+    scheduleNextPoll();
+  }
+}
+
+async function bootstrap() {
+  const api = appApi();
+  if (!api) {
+    setTimeout(bootstrap, 30);
+    return;
+  }
+  await initUITheme(api);
+  wireEvents();
+  try {
+    const savedTab = localStorage.getItem("beyondbridge_active_tab");
+    if (savedTab) {
+      switchTab(savedTab);
+    }
+  } catch {
+    // Ignore storage error.
+  }
+  if (api.IsWindowVisible) {
+    try {
+      windowVisible = Boolean(await api.IsWindowVisible());
+    } catch {
+      windowVisible = true;
+    }
+  }
+  window.runtime?.EventsOn?.("beyondbridge:visibility", (vis) => {
+    windowVisible = Boolean(vis);
+    if (isUiVisibleForPolling()) {
+      void runPollCycle(true);
+    } else {
+      scheduleNextPoll();
+    }
+  });
+  window.runtime?.EventsOn?.("beyondbridge:remote-hosts-updated", (snap) => {
+    if (snap) {
+      currentClientSnap = snap;
+      renderRemoteClientUI(snap);
+    }
+  });
+  window.runtime?.EventsOn?.("beyondbridge:extend-category", (cat) => {
+    extendSubmenuCategory = cat || "";
+  });
+  window.runtime?.EventsOn?.("beyondbridge:extend-state", (ext) => {
+    if (!ext) return;
+    extendStatus = ext;
+    if (!ext.active) {
+      extendSubmenuCategory = "";
+    }
+    renderExtendBadge(ext);
+    if (extendOpen) {
+      renderExtendPopover();
+    }
+  });
+  window.runtime?.EventsOn?.("beyondbridge:extend-toast", (msg) => {
+    if (msg) showToast(String(msg), false);
+  });
+  window.runtime?.EventsOn?.("beyondbridge:extend-error", (msg) => {
+    if (msg) showToast(String(msg), true);
+  });
+  window.runtime?.EventsOn?.("beyondbridge:update-state", (st) => {
+    if (st) renderAppUpdateUI(st);
+  });
+  window.runtime?.EventsOn?.("beyondbridge:dashboard-refresh", () => {
+    void refreshSnapshot(false);
+  });
+  window.runtime?.EventsOn?.("beyondbridge:switch_tab", (tab) => {
+    if (tab) switchTab(String(tab));
+  });
+  window.runtime?.EventsOn?.("beyondbridge:tray-toast", (ev) => {
+    if (ev?.message) showToast(String(ev.message), Boolean(ev.isError));
+  });
+  window.runtime?.EventsOn?.("open_file_transfer", (ev) => {
+    void handleOpenFileTransferEvent(ev?.peerId || "");
+  });
+  window.runtime?.EventsOn?.("file_os_drop", (ev) => {
+    void handleWailsOSFileDrop(ev);
+  });
+  window.runtime?.EventsOn?.("file_remote_synced", (ev) => {
+    handleRemoteFileSyncedEvent(ev);
+  });
+  void refreshAppUpdateStatus();
+  document.addEventListener("visibilitychange", () => {
+    if (isUiVisibleForPolling()) {
+      void runPollCycle(true);
+    } else {
+      scheduleNextPoll();
+    }
+  });
+
+  if (isUiVisibleForPolling()) {
+    await refreshSnapshot(true);
+    await refreshClientSnapshot();
+    if (isRemoteTabActive()) {
+      void probeRemoteHosts(true);
+    }
+    scheduleNextPoll();
+  } else {
+    // Minimized to tray on launch: keep backend idle once client list metadata is warm.
+    await refreshClientSnapshot();
+    scheduleNextPoll();
+  }
+}
+
+function saveExtendPlacement(place) {
+  extendPlacement = place || "right";
+  try {
+    localStorage.setItem("beyondbridge_extend_placement", extendPlacement);
+  } catch {
+    // Ignore storage error.
+  }
+}
+
+function renderExtendBadge(ext) {
+  const active = ext?.active;
+  const connected = active?.state === "connected";
+  const inviting = active?.state === "inviting";
+  const hdrBtn = document.getElementById("extendHeaderBtn");
+  const hdrText = document.getElementById("extendHeaderText");
+  const activePill = document.getElementById("extendActivePill");
+  if (activePill) {
+    activePill.classList.toggle("hidden", !connected && !inviting);
+    activePill.textContent = inviting ? "连接中" : "已连接";
+  }
+  if (hdrBtn) {
+    hdrBtn.classList.toggle("is-active-pop", extendOpen || connected || inviting);
+  }
+  if (hdrText) {
+    hdrText.textContent = connected ? "无线副屏 · 已连接" : (inviting ? "无线副屏 · 连接中" : "无线副屏");
+  }
+}
+
+function positionExtendPopover() {
+  const pop = document.getElementById("extendPopover");
+  const btn = document.getElementById("extendHeaderBtn");
+  if (!pop || !btn || !extendOpen) return;
+  const rect = btn.getBoundingClientRect();
+  if (rect.width <= 0 && rect.height <= 0) return;
+
+  const margin = 12;
+  const cardW = 248;
+  const anchorLeft = Math.round(
+    Math.max(margin, Math.min(rect.left, window.innerWidth - cardW - margin))
+  );
+  const anchorTop = Math.round(
+    Math.max(margin, Math.min(rect.bottom + 8, window.innerHeight - 320))
+  );
+
+  pop.style.left = `${anchorLeft}px`;
+  pop.style.top = `${anchorTop}px`;
+  pop.style.right = "auto";
+}
+
+function syncNativeExtendCascade(ext) {
+  if (normalizeHostOSClient(currentSnapshot?.hostOs) !== "windows") {
+    return false;
+  }
+  const api = appApi();
+  if (!api?.SyncExtendCascadeMenu) {
+    return false;
+  }
+  const active = ext?.active || null;
+  const cardRect = document.querySelector("#extendPopover .extend-popover-card")?.getBoundingClientRect();
+  const activeRowRect = document.querySelector("#extendOnlineList .extend-dev-item.is-active-extend")?.getBoundingClientRect();
+  const clearCat = extendClearCategoryOnce;
+  extendClearCategoryOnce = false;
+  void api.SyncExtendCascadeMenu({
+    visible: Boolean(extendOpen && active && active.state === "connected"),
+    activeCategory: extendSubmenuCategory || "",
+    clearCategory: clearCat,
+    cardRightCss: cardRect ? cardRect.right : 0,
+    anchorTopCss: activeRowRect ? activeRowRect.top : (cardRect ? cardRect.top + 84 : 140),
+    viewportWidthCss: window.innerWidth || 1020,
+    viewportHeightCss: window.innerHeight || 680,
+    status: ext || null,
+  });
+  return true;
+}
+
+function stopExtendMoveWatch() {
+  if (extendMoveWatchTimer) {
+    clearInterval(extendMoveWatchTimer);
+    extendMoveWatchTimer = null;
+  }
+}
+
+function startExtendMoveWatch() {
+  stopExtendMoveWatch();
+  extendLastWindowPos = `${window.screenX},${window.screenY}`;
+  extendMoveWatchTimer = setInterval(() => {
+    if (!extendOpen) {
+      stopExtendMoveWatch();
+      return;
+    }
+    const cur = `${window.screenX},${window.screenY}`;
+    if (cur !== extendLastWindowPos) {
+      extendLastWindowPos = cur;
+      positionExtendPopover();
+      syncNativeExtendCascade(extendStatus || currentSnapshot?.extendDisplay);
+    }
+  }, 120);
+}
+
+async function refreshExtendStatus(showError = false, { notifyIfRemoteControlled = false } = {}) {
+  const api = appApi();
+  if (!api?.GetExtendDisplayStatus) return null;
+  try {
+    const ext = await api.GetExtendDisplayStatus();
+    extendStatus = ext;
+    if (currentSnapshot && typeof currentSnapshot === "object") {
+      currentSnapshot.remoteControlled = Boolean(ext?.remoteControlled);
+    }
+    if (ext?.active?.options?.placement) {
+      saveExtendPlacement(ext.active.options.placement);
+    }
+    if (ext?.remoteControlled) {
+      const wasOpen = extendOpen;
+      if (wasOpen) {
+        openExtendPopover(false);
+      } else {
+        renderExtendBadge(ext);
+      }
+      if (notifyIfRemoteControlled || wasOpen) {
+        showToast(EXTEND_REMOTE_CONTROL_BLOCK_MSG, true);
+      }
+      return ext;
+    }
+    renderExtendBadge(ext);
+    if (extendOpen) {
+      renderExtendPopover();
+    }
+    return ext;
+  } catch (err) {
+    if (showError) {
+      showToast(`刷新无线副屏状态失败：${err?.message || err}`, true);
+    }
+    return null;
+  }
+}
+
+function openExtendPopover(force, { skipRefresh = false } = {}) {
+  const pop = document.getElementById("extendPopover");
+  if (!pop) return;
+  const next = force !== undefined ? Boolean(force) : !extendOpen;
+  if (next && isHostRemoteControlled()) {
+    extendOpen = false;
+    pop.classList.add("hidden");
+    extendSubmenuCategory = "";
+    stopExtendMoveWatch();
+    document.getElementById("extendSubmenu")?.classList.add("hidden");
+    document.getElementById("extendDetailMenu")?.classList.add("hidden");
+    appApi()?.HideExtendCascadeMenu?.();
+    renderExtendBadge(extendStatus || currentSnapshot?.extendDisplay);
+    showToast(EXTEND_REMOTE_CONTROL_BLOCK_MSG, true);
+    return;
+  }
+  extendOpen = next;
+  pop.classList.toggle("hidden", !next);
+  if (!next) {
+    extendSubmenuCategory = "";
+    stopExtendMoveWatch();
+    document.getElementById("extendSubmenu")?.classList.add("hidden");
+    document.getElementById("extendDetailMenu")?.classList.add("hidden");
+    appApi()?.HideExtendCascadeMenu?.();
+  } else {
+    renderExtendPopover();
+    startExtendMoveWatch();
+    if (!skipRefresh) {
+      void refreshExtendStatus(false, { notifyIfRemoteControlled: true });
+    }
+  }
+  renderExtendBadge(extendStatus || currentSnapshot?.extendDisplay);
+}
+
+async function handleExtendHeaderClick() {
+  if (extendOpen) {
+    openExtendPopover(false);
+    return;
+  }
+  if (extendHeaderCheckInFlight) return;
+  const api = appApi();
+  if (api?.GetExtendDisplayStatus) {
+    extendHeaderCheckInFlight = true;
+    try {
+      const ext = await refreshExtendStatus(false, { notifyIfRemoteControlled: false });
+      if (ext?.remoteControlled || (!ext && isHostRemoteControlled())) {
+        showToast(EXTEND_REMOTE_CONTROL_BLOCK_MSG, true);
+        return;
+      }
+      openExtendPopover(true, { skipRefresh: Boolean(ext) });
+      return;
+    } finally {
+      extendHeaderCheckInFlight = false;
+    }
+  }
+  if (isHostRemoteControlled()) {
+    showToast(EXTEND_REMOTE_CONTROL_BLOCK_MSG, true);
+    return;
+  }
+  openExtendPopover(true);
+}
+
+function makeExtendMenuButton(label, activeDot, rightArrow, onClick) {
+  const btn = document.createElement("button");
+  btn.type = "button";
+  btn.className = "extend-menu-item";
+  const left = document.createElement("span");
+  left.className = "extend-menu-label";
+  const dot = document.createElement("span");
+  dot.className = "extend-dot-slot";
+  dot.textContent = activeDot ? "•" : "";
+  const txt = document.createElement("span");
+  txt.textContent = label;
+  left.appendChild(dot);
+  left.appendChild(txt);
+  btn.appendChild(left);
+  if (rightArrow) {
+    const arr = document.createElement("span");
+    arr.className = "extend-arrow";
+    arr.textContent = rightArrow;
+    btn.appendChild(arr);
+  }
+  btn.onclick = onClick;
+  return btn;
+}
+
+function renderExtendDetailMenu() {
+  const detail = document.getElementById("extendDetailMenu");
+  if (!detail) return;
+  const active = extendStatus?.active;
+  if (!active || !extendSubmenuCategory) {
+    detail.classList.add("hidden");
+    detail.innerHTML = "";
+    return;
+  }
+  detail.innerHTML = "";
+  detail.classList.remove("hidden");
+  const opts = active.options || {};
+  const natW = active.nativeWidth || 1920;
+  const natH = active.nativeHeight || 1080;
+
+  if (extendSubmenuCategory === "display") {
+    const orientedNatW = opts.orientation === "portrait" ? Math.min(natW, natH) : Math.max(natW, natH);
+    const orientedNatH = opts.orientation === "portrait" ? Math.max(natW, natH) : Math.min(natW, natH);
+    detail.appendChild(
+      makeExtendMenuButton(
+        `跟随副屏显示屏 (${orientedNatW} × ${orientedNatH})`,
+        Boolean(opts.nativeMode),
+        "",
+        () => handleExtendUpdate({
+          width: orientedNatW,
+          height: orientedNatH,
+          nativeMode: true,
+        })
+      )
+    );
+    const presets = [
+      [1920, 1080],
+      [2560, 1440],
+      [2560, 1600],
+      [3840, 2160],
+    ];
+    presets.forEach(([pw, ph]) => {
+      const rw = opts.orientation === "portrait" ? ph : pw;
+      const rh = opts.orientation === "portrait" ? pw : ph;
+      const isCur = !opts.nativeMode && opts.width === rw && opts.height === rh;
+      detail.appendChild(
+        makeExtendMenuButton(`${rw} × ${rh}`, isCur, "", () =>
+          handleExtendUpdate({ width: rw, height: rh, nativeMode: false })
+        )
+      );
+    });
+    const div = document.createElement("div");
+    div.className = "extend-divider";
+    detail.appendChild(div);
+    [
+      [100, "缩放 100%"],
+      [125, "缩放 125% (推荐)"],
+      [150, "缩放 150%"],
+      [175, "缩放 175%"],
+      [200, "缩放 200%"],
+    ].forEach(([pct, label]) => {
+      detail.appendChild(
+        makeExtendMenuButton(label, (opts.scalePercent || 0) === pct, "", () =>
+          handleExtendUpdate({ scalePercent: pct })
+        )
+      );
+    });
+  } else if (extendSubmenuCategory === "orientation") {
+    const curOrient = opts.orientation === "portrait" ? "portrait" : "landscape";
+    detail.appendChild(
+      makeExtendMenuButton("横向", curOrient === "landscape", "", () =>
+        handleExtendUpdate({ orientation: "landscape" })
+      )
+    );
+    detail.appendChild(
+      makeExtendMenuButton("纵向", curOrient === "portrait", "", () =>
+        handleExtendUpdate({ orientation: "portrait" })
+      )
+    );
+  } else if (extendSubmenuCategory === "quality") {
+    const curFps = opts.fps || 60;
+    [30, 60, 90, 120].forEach((fpsVal) => {
+      detail.appendChild(
+        makeExtendMenuButton(`${fpsVal} 帧`, curFps === fpsVal, "", () =>
+          handleExtendUpdate({ fps: fpsVal })
+        )
+      );
+    });
+    const div = document.createElement("div");
+    div.className = "extend-divider";
+    detail.appendChild(div);
+    const curMbps = opts.bitrateMbps || 14;
+    [
+      [10, "自动"],
+      [8, "高清 8M"],
+      [14, "超清 14M"],
+      [30, "原画 30M"],
+    ].forEach(([mbps, label]) => {
+      detail.appendChild(
+        makeExtendMenuButton(label, curMbps === mbps, "", () =>
+          handleExtendUpdate({ bitrateMbps: mbps })
+        )
+      );
+    });
+  }
+}
+
+function renderExtendPopover() {
+  const ext = extendStatus || currentSnapshot?.extendDisplay || {
+    vddInstalled: Boolean(currentSnapshot?.vddInstalled),
+    placement: extendPlacement,
+    devices: [],
+    active: null,
+  };
+  const vddOk = ext.vddInstalled !== undefined ? ext.vddInstalled : Boolean(currentSnapshot?.vddInstalled);
+  const vddBanner = document.getElementById("extendVddBanner");
+  if (vddBanner) {
+    vddBanner.classList.toggle("hidden", vddOk);
+  }
+
+  const devices = Array.isArray(ext.devices) ? ext.devices : [];
+  const active = ext.active || null;
+  const onlineList = document.getElementById("extendOnlineList");
+  const offlineList = document.getElementById("extendOfflineList");
+  const submenuEl = document.getElementById("extendSubmenu");
+  const offlineArrow = document.getElementById("extendOfflineArrow");
+
+  if (onlineList) {
+    onlineList.innerHTML = "";
+    const onlineDevs = devices.filter((d) => d.online);
+    if (onlineDevs.length === 0) {
+      const empty = document.createElement("div");
+      empty.className = "extend-empty-hint";
+      empty.textContent = "暂无可连接设备，请在已配对平板或手机打开「BB远控」";
+      onlineList.appendChild(empty);
+    } else {
+      onlineDevs.forEach((dev) => {
+        const isActive = active && active.deviceFingerprint === dev.fingerprint;
+        const row = document.createElement("button");
+        row.type = "button";
+        row.className = "extend-dev-item";
+        row.disabled = !vddOk && !isActive;
+
+        const left = document.createElement("div");
+        left.className = "extend-dev-left";
+        left.innerHTML = `<span class="device-os-badge">${deviceSvgIcon(resolveClientDeviceKind(dev))}</span>`;
+        const nameEl = document.createElement("span");
+        nameEl.className = "extend-dev-name";
+        nameEl.textContent = dev.name || dev.shortFingerprint;
+        left.appendChild(nameEl);
+        if (dev.transport) {
+          const routeTag = document.createElement("span");
+          routeTag.className = "extend-dev-route";
+          routeTag.textContent = dev.transport === "lan" ? "WLAN" : "中继";
+          left.appendChild(routeTag);
+        }
+        row.appendChild(left);
+
+        if (isActive) {
+          row.classList.add("is-active-extend");
+          const stEl = document.createElement("span");
+          stEl.className = "extend-connected-label";
+          stEl.textContent = active.state === "inviting" ? "连接中" : "已连接 ›";
+          row.appendChild(stEl);
+          row.onclick = () => {
+            if (!extendSubmenuCategory) {
+              extendSubmenuCategory = "display";
+            } else {
+              extendSubmenuCategory = "";
+              extendClearCategoryOnce = true;
+            }
+            renderExtendPopover();
+          };
+        } else {
+          row.onclick = () => handleExtendConnect(dev.fingerprint);
+        }
+        onlineList.appendChild(row);
+      });
+    }
+  }
+
+  if (offlineList && offlineArrow) {
+    const offlineDevs = devices.filter((d) => !d.online);
+    offlineArrow.textContent = extendOfflineExpanded ? "▾" : "›";
+    offlineList.classList.toggle("hidden", !extendOfflineExpanded);
+    offlineList.innerHTML = "";
+    if (extendOfflineExpanded) {
+      if (offlineDevs.length === 0) {
+        const empty = document.createElement("div");
+        empty.className = "extend-empty-hint";
+        empty.textContent = "无离线已配对设备";
+        offlineList.appendChild(empty);
+      } else {
+        offlineDevs.forEach((dev) => {
+          const row = document.createElement("button");
+          row.type = "button";
+          row.className = "extend-dev-item";
+          row.disabled = true;
+          const left = document.createElement("div");
+          left.className = "extend-dev-left";
+          left.innerHTML = `<span class="device-os-badge">${deviceSvgIcon(resolveClientDeviceKind(dev))}</span>`;
+          const nameEl = document.createElement("span");
+          nameEl.className = "extend-dev-name";
+          nameEl.textContent = dev.name || dev.shortFingerprint;
+          left.appendChild(nameEl);
+          const offLabel = document.createElement("span");
+          offLabel.className = "muted";
+          offLabel.textContent = "未在线";
+          row.appendChild(left);
+          row.appendChild(offLabel);
+          offlineList.appendChild(row);
+        });
+      }
+    }
+  }
+
+  if (extendOpen) {
+    positionExtendPopover();
+  }
+  const handledNatively = syncNativeExtendCascade(ext);
+  if (submenuEl) {
+    if (handledNatively) {
+      submenuEl.classList.add("hidden");
+      document.getElementById("extendDetailMenu")?.classList.add("hidden");
+    } else {
+      const showSub = Boolean(active && active.state === "connected");
+      submenuEl.classList.toggle("hidden", !showSub);
+      submenuEl.querySelectorAll(".extend-menu-item[data-sub]").forEach((btn) => {
+        btn.classList.toggle("active", btn.dataset.sub === extendSubmenuCategory);
+      });
+      if (showSub) {
+        renderExtendDetailMenu();
+      } else {
+        document.getElementById("extendDetailMenu")?.classList.add("hidden");
+      }
+    }
+  }
+}
+
+async function handleExtendConnect(fp) {
+  if (isHostRemoteControlled()) {
+    openExtendPopover(false);
+    showToast(EXTEND_REMOTE_CONTROL_BLOCK_MSG, true);
+    return;
+  }
+  const api = appApi();
+  if (!api?.ConnectExtendDisplay) return;
+  try {
+    const ext = await api.ConnectExtendDisplay(fp, extendPlacement);
+    extendStatus = ext;
+    extendSubmenuCategory = "display";
+    renderExtendBadge(ext);
+    renderExtendPopover();
+    showToast("已向移动设备发起无线副屏邀请");
+  } catch (err) {
+    const msg = String(err?.message || err);
+    if (msg.includes(EXTEND_REMOTE_CONTROL_BLOCK_MSG)) {
+      if (currentSnapshot && typeof currentSnapshot === "object") {
+        currentSnapshot.remoteControlled = true;
+      }
+      if (extendStatus && typeof extendStatus === "object") {
+        extendStatus.remoteControlled = true;
+      }
+      openExtendPopover(false);
+      showToast(EXTEND_REMOTE_CONTROL_BLOCK_MSG, true);
+      return;
+    }
+    showToast(`发起无线副屏失败：${msg}`, true);
+  }
+}
+
+async function handleExtendUpdate(opts) {
+  const api = appApi();
+  if (!api?.UpdateExtendDisplay) return;
+  try {
+    if (opts.placement) {
+      saveExtendPlacement(opts.placement);
+    }
+    const ext = await api.UpdateExtendDisplay(opts);
+    extendStatus = ext;
+    renderExtendBadge(ext);
+    renderExtendPopover();
+  } catch (err) {
+    showToast(`更新无线副屏设置失败：${err?.message || err}`, true);
+  }
+}
+
+async function handleExtendDisconnect() {
+  const api = appApi();
+  if (!api?.DisconnectExtendDisplay) return;
+  try {
+    const ext = await api.DisconnectExtendDisplay();
+    extendStatus = ext;
+    extendSubmenuCategory = "";
+    renderExtendBadge(ext);
+    renderExtendPopover();
+    showToast("已断开无线副屏");
+  } catch (err) {
+    showToast(`断开无线副屏失败：${err?.message || err}`, true);
+  }
+}
+
+function wireExtendEvents() {
+  document.getElementById("extendHeaderBtn")?.addEventListener("click", (ev) => {
+    ev.stopPropagation();
+    void handleExtendHeaderClick();
+  });
+  document.getElementById("extendRefreshBtn")?.addEventListener("click", (ev) => {
+    ev.stopPropagation();
+    void refreshExtendStatus(true);
+  });
+  document.getElementById("extendOfflineToggle")?.addEventListener("click", () => {
+    extendOfflineExpanded = !extendOfflineExpanded;
+    renderExtendPopover();
+  });
+  document.getElementById("extendInstallVddBtn")?.addEventListener("click", async (ev) => {
+    const btn = ev.currentTarget;
+    try {
+      btn.disabled = true;
+      const snap = await appApi().ControlService("install_vdd");
+      currentSnapshot = snap;
+      renderStatusOverview(snap);
+      await refreshExtendStatus(false);
+      showToast("虚拟显示器驱动已就绪");
+    } catch (err) {
+      const errMsg = err?.message || String(err);
+      if (!openVddGuideModal(errMsg)) {
+        showToast(`安装虚拟显示器驱动失败：${errMsg}`, true);
+      }
+    } finally {
+      btn.disabled = false;
+    }
+  });
+  document.getElementById("extendDisplaySettingsBtn")?.addEventListener("click", async () => {
+    const api = appApi();
+    if (!api?.OpenWindowsDisplaySettings) return;
+    try {
+      await api.OpenWindowsDisplaySettings();
+    } catch (err) {
+      showToast(`打开系统显示设置失败：${err?.message || err}`, true);
+    }
+  });
+  document.querySelectorAll("#extendSubmenu .extend-menu-item[data-sub]").forEach((btn) => {
+    const activate = () => {
+      extendSubmenuCategory = btn.dataset.sub || "";
+      renderExtendPopover();
+    };
+    btn.addEventListener("mouseenter", activate);
+    btn.addEventListener("click", activate);
+  });
+  document.getElementById("extendDisconnectBtn")?.addEventListener("click", () => {
+    void handleExtendDisconnect();
+  });
+  document.addEventListener("click", (ev) => {
+    if (!extendOpen) return;
+    const pop = document.getElementById("extendPopover");
+    const hdrBtn = document.getElementById("extendHeaderBtn");
+    if (pop?.contains(ev.target) || hdrBtn?.contains(ev.target)) {
+      return;
+    }
+    openExtendPopover(false);
+  });
+  window.addEventListener("resize", () => {
+    if (extendOpen) {
+      positionExtendPopover();
+      syncNativeExtendCascade(extendStatus || currentSnapshot?.extendDisplay);
+    }
+  });
+  window.addEventListener("blur", () => {
+    if (extendOpen) {
+      openExtendPopover(false);
+    }
+  });
+  document.addEventListener("keydown", (ev) => {
+    if (ev.key === "Escape" && extendOpen) {
+      openExtendPopover(false);
+    }
+  });
+}
+
+function formatByteSize(bytes) {
+  const n = Number(bytes || 0);
+  if (n <= 0) return "";
+  if (n >= 1048576) return `${(n / 1048576).toFixed(1)} MB`;
+  if (n >= 1024) return `${Math.round(n / 1024)} KB`;
+  return `${n} B`;
+}
+
+function renderAppUpdateUI(st) {
+  if (!st || typeof st !== "object") return;
+  currentUpdateStatus = st;
+
+  const pill = document.getElementById("sidebarUpdatePill");
+  const metaLine = document.getElementById("updateMetaLine");
+  const statusTag = document.getElementById("updateStatusTag");
+  const statusDesc = document.getElementById("updateStatusDesc");
+  const notesBox = document.getElementById("updateNotesBox");
+  const progWrap = document.getElementById("updateProgressWrap");
+  const progBar = document.getElementById("updateProgressBar");
+  const progText = document.getElementById("updateProgressText");
+  const checkBtn = document.getElementById("checkUpdateBtn");
+  const installBtn = document.getElementById("installUpdateBtn");
+  const mirrorInput = document.getElementById("updateMirrorInput");
+
+  const modeLabel = st.installMode === "installer" ? "安装版" : "便携版";
+  if (metaLine) {
+    metaLine.textContent = `当前版本 v${st.currentVersion || "0.1.0"} · ${st.arch || "amd64"} (${modeLabel})`;
+  }
+  if (mirrorInput && !updateMirrorInitialized) {
+    mirrorInput.value = st.mirrorPrefix || "";
+    updateMirrorInitialized = true;
+  }
+  const toggleMirrorBtn = document.getElementById("toggleUpdateMirrorBtn");
+  const resetMirrorBtn = document.getElementById("resetUpdateMirrorBtn");
+  if (toggleMirrorBtn) {
+    toggleMirrorBtn.textContent = st.mirrorPrefix ? "自定义源 · 已启用" : "自定义源";
+  }
+  if (resetMirrorBtn) {
+    resetMirrorBtn.classList.toggle("hidden", !st.mirrorPrefix);
+  }
+
+  if (pill) {
+    if (st.hasUpdate && st.latestVersion) {
+      pill.textContent = `发现新版 v${st.latestVersion}`;
+      pill.classList.remove("hidden");
+    } else {
+      pill.classList.add("hidden");
+    }
+  }
+
+  const busy = Boolean(st.checking || st.downloading || st.installing);
+  if (checkBtn) {
+    checkBtn.disabled = busy;
+    checkBtn.textContent = st.checking ? "检查中..." : "检查更新";
+  }
+
+  if (installBtn) {
+    installBtn.classList.toggle("hidden", !st.hasUpdate);
+    installBtn.disabled = busy || !st.downloadUrl;
+    if (st.installing) {
+      installBtn.textContent = "正在安装并重启...";
+    } else if (st.downloading) {
+      installBtn.textContent = `下载中 ${st.progressPct || 0}%`;
+    } else {
+      const sizeStr = formatByteSize(st.packageSize);
+      installBtn.textContent = sizeStr ? `立即更新 (${sizeStr})` : "立即更新并重启";
+    }
+  }
+
+  if (progWrap && progBar && progText) {
+    const showProg = Boolean(st.downloading || st.installing);
+    progWrap.classList.toggle("hidden", !showProg);
+    const pct = st.installing ? 100 : Math.max(0, Math.min(100, Number(st.progressPct || 0)));
+    progBar.style.width = `${pct}%`;
+    if (st.installing) {
+      progText.textContent = "校验完成，正在拉起更新...";
+    } else if (st.totalBytes > 0) {
+      progText.textContent = `${pct}% (${formatByteSize(st.downloadedBytes)} / ${formatByteSize(st.totalBytes)})`;
+    } else {
+      progText.textContent = `${pct}%`;
+    }
+  }
+
+  if (statusTag && statusDesc) {
+    if (st.checking) {
+      statusTag.textContent = "检查中";
+      statusTag.className = "tag";
+      statusDesc.textContent = "正在自动选择加速通道检查更新...";
+    } else if (st.error) {
+      statusTag.textContent = "检查失败";
+      statusTag.className = "tag tag-warn";
+      statusDesc.textContent = st.error;
+    } else if (st.hasUpdate) {
+      statusTag.textContent = `可更新 v${st.latestVersion}`;
+      statusTag.className = "tag tag-success";
+      const timeStr = st.publishedAt ? ` · ${st.publishedAt.slice(0, 10)}` : "";
+      statusDesc.textContent = `检测到新版本 v${st.latestVersion}${timeStr}（${st.packageName || "待下载"}）`;
+    } else if (st.lastCheckedAtMs > 0) {
+      statusTag.textContent = "已是最新";
+      statusTag.className = "tag tag-success";
+      statusDesc.textContent = `当前已是最新稳定版本（上次检查：${formatTimeMs(st.lastCheckedAtMs)}）`;
+    } else {
+      statusTag.textContent = "待检查";
+      statusTag.className = "tag";
+      statusDesc.textContent = "已内置公共加速线路并自动切换，点击即可检查更新";
+    }
+  }
+
+  if (notesBox) {
+    const notes = String(st.releaseNotes || "").trim();
+    if (notes && typeof renderReleaseNotesMarkdownHtml === "function") {
+      notesBox.innerHTML = renderReleaseNotesMarkdownHtml(notes);
+    } else {
+      notesBox.textContent = notes;
+    }
+    notesBox.classList.toggle("hidden", !st.hasUpdate || !notes);
+  }
+}
+
+async function refreshAppUpdateStatus() {
+  const api = appApi();
+  if (!api?.GetAppUpdateStatus) return;
+  try {
+    const st = await api.GetAppUpdateStatus();
+    renderAppUpdateUI(st);
+  } catch {
+    // Ignore status init failure.
+  }
+}
+
+function wireUpdateEvents() {
+  document.getElementById("sidebarUpdatePill")?.addEventListener("click", () => {
+    switchTab("advanced");
+    document.getElementById("updateSettingsCard")?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+  });
+
+  document.getElementById("checkUpdateBtn")?.addEventListener("click", async () => {
+    const api = appApi();
+    if (!api?.CheckAppUpdate) return;
+    try {
+      const st = await api.CheckAppUpdate(true);
+      renderAppUpdateUI(st);
+      if (st.hasUpdate) {
+        showToast(`发现新版本 v${st.latestVersion}`);
+      } else {
+        showToast("当前已是最新版本");
+      }
+    } catch (err) {
+      showToast(`检查更新失败：${err?.message || err}`, true);
+    }
+  });
+
+  document.getElementById("installUpdateBtn")?.addEventListener("click", async () => {
+    const api = appApi();
+    if (!api?.InstallAppUpdate) return;
+    try {
+      const st = await api.InstallAppUpdate();
+      renderAppUpdateUI(st);
+    } catch (err) {
+      showToast(`更新失败：${err?.message || err}`, true);
+    }
+  });
+
+  document.getElementById("updateNotesBox")?.addEventListener("click", (e) => {
+    const link = e.target?.closest?.("a[data-md-href]");
+    if (!link) return;
+    e.preventDefault();
+    const href = String(link.getAttribute("data-md-href") || "").trim();
+    if (!/^https?:\/\//i.test(href)) return;
+    if (window.runtime?.BrowserOpenURL) {
+      window.runtime.BrowserOpenURL(href);
+    }
+  });
+
+  document.getElementById("openReleasePageBtn")?.addEventListener("click", async () => {
+    const api = appApi();
+    if (!api?.OpenUpdateReleasePage) return;
+    try {
+      await api.OpenUpdateReleasePage();
+    } catch (err) {
+      showToast(`打开发布页失败：${err?.message || err}`, true);
+    }
+  });
+
+  document.getElementById("toggleUpdateMirrorBtn")?.addEventListener("click", () => {
+    updateAdvancedOpen = !updateAdvancedOpen;
+    document.getElementById("updateAdvancedBox")?.classList.toggle("hidden", !updateAdvancedOpen);
+  });
+
+  const applyUpdateMirror = async (rawValue) => {
+    const api = appApi();
+    const inp = document.getElementById("updateMirrorInput");
+    if (!api?.SetUpdateMirrorPrefix || !inp) return;
+    try {
+      const st = await api.SetUpdateMirrorPrefix(String(rawValue || "").trim());
+      inp.value = st.mirrorPrefix || "";
+      updateMirrorInitialized = true;
+      renderAppUpdateUI(st);
+      showToast(st.mirrorPrefix ? "已优先使用自定义更新源" : "已恢复自动选择内置加速源");
+    } catch (err) {
+      showToast(`更新源设置失败：${err?.message || err}`, true);
+    }
+  };
+
+  document.getElementById("saveUpdateMirrorBtn")?.addEventListener("click", () => {
+    const inp = document.getElementById("updateMirrorInput");
+    void applyUpdateMirror(inp ? inp.value : "");
+  });
+
+  document.getElementById("resetUpdateMirrorBtn")?.addEventListener("click", () => {
+    void applyUpdateMirror("");
+  });
+}
+
+const UI_THEME_STORAGE_KEY = "beyondbridge_ui_theme";
+let uiThemeSystemListenerAttached = false;
+
+function normalizeUIThemeMode(raw) {
+  const clean = String(raw || "").trim().toLowerCase();
+  if (clean === "light") return "light";
+  if (clean === "system" || clean === "auto") return "system";
+  return "dark";
+}
+
+function resolveEffectiveUITheme(mode) {
+  const normalized = normalizeUIThemeMode(mode);
+  if (normalized === "system") {
+    return window.matchMedia && window.matchMedia("(prefers-color-scheme: light)").matches
+      ? "light"
+      : "dark";
+  }
+  return normalized;
+}
+
+function renderUIThemeSelector(mode) {
+  const normalized = normalizeUIThemeMode(mode);
+  const group = document.getElementById("uiThemeSegmented");
+  if (!group) return;
+  group.querySelectorAll(".theme-seg-btn[data-theme-mode]").forEach((btn) => {
+    const active = btn.dataset.themeMode === normalized;
+    btn.classList.toggle("active", active);
+    btn.setAttribute("aria-checked", active ? "true" : "false");
+  });
+}
+
+function applyUIThemeLocally(mode) {
+  const normalized = normalizeUIThemeMode(mode);
+  const effective = resolveEffectiveUITheme(normalized);
+  document.documentElement.dataset.theme = effective;
+  document.documentElement.dataset.themeMode = normalized;
+  document.documentElement.style.colorScheme = effective;
+  try {
+    localStorage.setItem(UI_THEME_STORAGE_KEY, normalized);
+  } catch {
+    // Ignore storage error.
+  }
+  renderUIThemeSelector(normalized);
+  return normalized;
+}
+
+async function applyUIThemeMode(mode) {
+  const normalized = applyUIThemeLocally(mode);
+  const api = appApi();
+  if (api?.SetUITheme) {
+    try {
+      await api.SetUITheme(normalized);
+    } catch {
+      // Native theme refresh failure should not block CSS theme switch.
+    }
+  }
+}
+
+function wireThemeEvents() {
+  const group = document.getElementById("uiThemeSegmented");
+  if (group) {
+    group.querySelectorAll(".theme-seg-btn[data-theme-mode]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const target = btn.dataset.themeMode || "dark";
+        void applyUIThemeMode(target);
+      });
+    });
+  }
+  renderUIThemeSelector(document.documentElement.dataset.themeMode || "dark");
+}
+
+async function initUITheme(api) {
+  let saved = "dark";
+  try {
+    saved = localStorage.getItem(UI_THEME_STORAGE_KEY) || "dark";
+  } catch {
+    saved = "dark";
+  }
+  if (api?.GetUITheme) {
+    try {
+      const remoteMode = await api.GetUITheme();
+      if (remoteMode) {
+        saved = remoteMode;
+      }
+    } catch {
+      // Fallback to localStorage value.
+    }
+  }
+  applyUIThemeLocally(saved);
+  if (!uiThemeSystemListenerAttached && window.matchMedia) {
+    uiThemeSystemListenerAttached = true;
+    const mq = window.matchMedia("(prefers-color-scheme: light)");
+    const onSystemThemeChange = () => {
+      if (normalizeUIThemeMode(document.documentElement.dataset.themeMode) === "system") {
+        applyUIThemeLocally("system");
+        void appApi()?.SetUITheme?.("system");
+      }
+    };
+    if (typeof mq.addEventListener === "function") {
+      mq.addEventListener("change", onSystemThemeChange);
+    } else if (typeof mq.addListener === "function") {
+      mq.addListener(onSystemThemeChange);
+    }
+  }
+}
+
+document.addEventListener("DOMContentLoaded", bootstrap);
+
+
+// ---------------- Bidirectional Full-Disk File Transfer ----------------
+
+let fileAvailablePeers = [];
+let fileSelectedPeerId = "";
+let fileActiveTaskCount = 0;
+let fileQueueExpanded = false;
+let fileQueuePollTimer = null;
+let fileSeenFinishedTasks = new Set();
+let fileDragState = null; // { sourceSide: "local" | "remote", paths: string[] }
+let filePromptResolver = null;
+const fileIconCache = new Map(); // iconKey -> dataURL
+const fileOpeningRemotePaths = new Set();
+
+const filePaneState = {
+  local: {
+    initialized: false,
+    roots: [],
+    pathSep: "\\",
+    homeDir: "",
+    defaultDropDir: "",
+    path: "",
+    parentPath: "",
+    entries: [],
+    selected: new Set(),
+    search: "",
+    permissionDenied: false,
+    permissionHint: "",
+    loading: false,
+    error: "",
+  },
+  remote: {
+    initialized: false,
+    peerId: "",
+    roots: [],
+    pathSep: "\\",
+    homeDir: "",
+    defaultDropDir: "",
+    path: "",
+    parentPath: "",
+    entries: [],
+    selected: new Set(),
+    search: "",
+    permissionDenied: false,
+    permissionHint: "",
+    unsupported: false,
+    loading: false,
+    error: "",
+  },
+};
+
+function computeAvailableFilePeers() {
+  const peers = [];
+  const sess = currentClientSnap?.session;
+  if (sess?.active && sess.transportMode !== "DIRECT_TCP" && sess.profileId) {
+    peers.push({
+      peerId: `client:${sess.profileId}`,
+      mode: "controlling",
+      name: sess.profileName || "被控电脑",
+      shortFingerprint: sess.peerFingerprintShort || "",
+      deviceType: "pc",
+    });
+  }
+  const sfPeer = currentClientSnap?.standaloneFilePeer;
+  if (sfPeer?.peerId && !peers.some((p) => p.peerId === sfPeer.peerId)) {
+    peers.push(sfPeer);
+  }
+  const hostPeers = currentSnapshot?.activeFilePeers;
+  if (Array.isArray(hostPeers)) {
+    for (const p of hostPeers) {
+      if (p?.peerId) peers.push(p);
+    }
+  }
+  return peers;
+}
+
+function syncFileTransferAvailability() {
+  const nextPeers = computeAvailableFilePeers();
+  const prevSig = JSON.stringify(fileAvailablePeers);
+  const nextSig = JSON.stringify(nextPeers);
+  fileAvailablePeers = nextPeers;
+
+  const navBtn = document.getElementById("navFilesBtn");
+  if (navBtn) {
+    navBtn.classList.toggle("hidden", nextPeers.length === 0);
+  }
+
+  const sel = document.getElementById("filePeerSelect");
+  if (sel && prevSig !== nextSig) {
+    const keepId = nextPeers.some((p) => p.peerId === fileSelectedPeerId)
+      ? fileSelectedPeerId
+      : (nextPeers[0]?.peerId || "");
+    sel.innerHTML = "";
+    nextPeers.forEach((p) => {
+      const opt = document.createElement("option");
+      opt.value = p.peerId;
+      const dirLabel = p.mode === "controlled" ? "控制本机" : "被控端";
+      opt.textContent = `${p.name || p.shortFingerprint} (${dirLabel})`;
+      sel.appendChild(opt);
+    });
+    fileSelectedPeerId = keepId;
+    sel.value = keepId;
+    updateRemotePeerHeader();
+    if (isFilesTabActive() && keepId && filePaneState.remote.peerId !== keepId) {
+      filePaneState.remote.initialized = false;
+      void loadFilePane("remote", "", true);
+    }
+  } else {
+    if (!nextPeers.some((p) => p.peerId === fileSelectedPeerId)) {
+      fileSelectedPeerId = nextPeers[0]?.peerId || "";
+      if (sel) sel.value = fileSelectedPeerId;
+    }
+    updateRemotePeerHeader();
+  }
+
+  if (nextPeers.length === 0) {
+    filePaneState.remote.initialized = false;
+    filePaneState.remote.peerId = "";
+    filePaneState.remote.entries = [];
+    if (isFilesTabActive()) {
+      switchTab(currentClientSnap?.profiles?.length ? "remote" : "devices");
+    }
+  }
+}
+
+function updateRemotePeerHeader() {
+  const peer = fileAvailablePeers.find((p) => p.peerId === fileSelectedPeerId) || null;
+  const titleEl = document.getElementById("fileRemoteTitle");
+  const roleEl = document.getElementById("fileRemoteRoleTag");
+  if (titleEl) {
+    titleEl.textContent = peer ? (peer.name || "对端设备") : "对端设备";
+  }
+  if (roleEl) {
+    roleEl.textContent = peer?.mode === "controlled" ? "当前控制端" : "当前被控端";
+  }
+}
+
+async function onFilesTabActivated() {
+  syncFileTransferAvailability();
+  if (fileAvailablePeers.length === 0) {
+    try {
+      const peers = await appApi()?.GetFileTransferPeers?.();
+      if (Array.isArray(peers) && peers.length > 0) {
+        fileAvailablePeers = peers;
+        fileSelectedPeerId = fileSelectedPeerId || peers[0].peerId;
+      }
+    } catch {
+      // Ignore refresh failure.
+    }
+  }
+  if (!filePaneState.local.initialized) {
+    await loadFilePane("local", "", true);
+  }
+  if (fileSelectedPeerId && (!filePaneState.remote.initialized || filePaneState.remote.peerId !== fileSelectedPeerId)) {
+    await loadFilePane("remote", "", true);
+  }
+  await refreshFileTransferQueue();
+}
+
+async function handleOpenFileTransferEvent(peerId) {
+  await Promise.allSettled([refreshClientSnapshot(), refreshSnapshot(false)]);
+  syncFileTransferAvailability();
+  if (peerId && fileAvailablePeers.some((p) => p.peerId === peerId)) {
+    fileSelectedPeerId = peerId;
+    const sel = document.getElementById("filePeerSelect");
+    if (sel) sel.value = peerId;
+  }
+  switchTab("files");
+}
+
+function showHiddenFilesEnabled() {
+  return Boolean(document.getElementById("fileShowHiddenCheck")?.checked);
+}
+
+function selectedConflictPolicy() {
+  return document.getElementById("fileConflictSelect")?.value || "rename";
+}
+
+function formatEntryTimeShort(ms) {
+  if (!ms || ms <= 0) return "--";
+  const d = new Date(ms);
+  const pad = (n) => String(n).padStart(2, "0");
+  return `${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
+function formatSpeedHuman(bps) {
+  const n = Number(bps) || 0;
+  if (n <= 0) return "";
+  return `${formatBytesHuman(n)}/s`;
+}
+
+async function loadFilePane(side, requestedPath = "", loadRootsFirst = false) {
+  const api = appApi();
+  if (!api) return;
+  const st = filePaneState[side];
+  const isRemote = side === "remote";
+  const peerId = fileSelectedPeerId;
+  if (isRemote && !peerId) {
+    st.entries = [];
+    st.error = "暂无活跃的远控对端连接";
+    renderFilePane(side);
+    return;
+  }
+
+  st.loading = true;
+  if (isRemote) {
+    st.peerId = peerId;
+    st.unsupported = false;
+  }
+  st.error = "";
+  renderFilePane(side);
+
+  try {
+    let targetPath = requestedPath;
+    if (loadRootsFirst || !st.initialized) {
+      const roots = isRemote
+        ? await api.ListRemoteFileRoots(peerId)
+        : await api.ListLocalFileRoots();
+      st.roots = Array.isArray(roots?.roots) ? roots.roots : [];
+      st.pathSep = roots?.pathSep || (roots?.os === "windows" ? "\\" : "/");
+      st.homeDir = roots?.homeDir || "";
+      st.defaultDropDir = roots?.defaultDropDir || "";
+      st.permissionDenied = Boolean(roots?.permissionDenied);
+      st.permissionHint = roots?.permissionHint || "";
+      st.initialized = true;
+      if (!targetPath) {
+        targetPath = st.defaultDropDir || st.homeDir || "";
+      }
+    }
+
+    const listResp = isRemote
+      ? await api.ListRemoteFiles(peerId, targetPath, showHiddenFilesEnabled())
+      : await api.ListLocalFiles(targetPath, showHiddenFilesEnabled());
+
+    st.path = listResp?.currentPath ?? targetPath;
+    st.parentPath = listResp?.parentPath ?? "";
+    st.pathSep = listResp?.pathSep || st.pathSep;
+    st.entries = Array.isArray(listResp?.entries) ? listResp.entries : [];
+    st.permissionDenied = Boolean(listResp?.permissionDenied);
+    st.permissionHint = listResp?.permissionHint || st.permissionHint;
+    st.selected.clear();
+    updateRemoteStatusBanner();
+  } catch (err) {
+    const msg = String(err?.message || err || "加载目录失败");
+    st.error = msg;
+    if (isRemote && msg.includes("暂不支持文件传输")) {
+      st.unsupported = true;
+    }
+    updateRemoteStatusBanner();
+  } finally {
+    st.loading = false;
+    renderFilePane(side);
+  }
+}
+
+function updateRemoteStatusBanner() {
+  const banner = document.getElementById("fileStatusBanner");
+  if (!banner) return;
+  const rem = filePaneState.remote;
+  let text = "";
+  if (rem.unsupported) {
+    text = "当前对端版本暂不支持文件传输，请升级对方 BB远控端后重试。";
+  } else if (rem.permissionDenied) {
+    text = rem.permissionHint || "对端权限不足：请在对方设备上授予所有文件访问权限。";
+  } else if (rem.error && !rem.loading) {
+    text = `读取对端目录失败：${rem.error}`;
+  }
+  banner.textContent = text;
+  banner.classList.toggle("hidden", !text);
+}
+
+function renderFileRoots(side) {
+  const st = filePaneState[side];
+  const container = document.getElementById(side === "local" ? "fileLocalRoots" : "fileRemoteRoots");
+  if (!container) return;
+  container.innerHTML = "";
+
+  const overviewChip = document.createElement("button");
+  overviewChip.type = "button";
+  overviewChip.className = `file-root-chip${st.path === "" ? " selected" : ""}`;
+  overviewChip.textContent = "全部磁盘";
+  overviewChip.onclick = () => void loadFilePane(side, "", false);
+  container.appendChild(overviewChip);
+
+  (st.roots || []).forEach((r) => {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    const norm = (p) => String(p || "").replace(/[\\/]+$/, "").toLowerCase();
+    const isSel = st.path !== "" && norm(st.path) === norm(r.path);
+    btn.className = `file-root-chip${isSel ? " selected" : ""}`;
+    btn.title = r.path;
+    btn.textContent = r.name || r.path;
+    btn.onclick = () => void loadFilePane(side, r.path, false);
+    container.appendChild(btn);
+  });
+}
+
+function renderFileBreadcrumb(side) {
+  const st = filePaneState[side];
+  const box = document.getElementById(side === "local" ? "fileLocalBreadcrumb" : "fileRemoteBreadcrumb");
+  const upBtn = document.getElementById(side === "local" ? "fileLocalUpBtn" : "fileRemoteUpBtn");
+  if (upBtn) {
+    upBtn.disabled = st.path === "" && st.parentPath === "";
+  }
+  if (!box) return;
+  box.innerHTML = "";
+
+  const addCrumb = (label, targetPath) => {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.className = "file-crumb-btn";
+    b.textContent = label;
+    b.onclick = () => void loadFilePane(side, targetPath, false);
+    box.appendChild(b);
+  };
+  const addSep = () => {
+    const s = document.createElement("span");
+    s.className = "file-crumb-sep";
+    s.textContent = "/";
+    box.appendChild(s);
+  };
+
+  addCrumb("全部", "");
+  if (!st.path) return;
+
+  const sep = st.pathSep || "\\";
+  if (sep === "/" && st.path.startsWith("/")) {
+    const parts = st.path.split("/").filter(Boolean);
+    let acc = "";
+    parts.forEach((seg) => {
+      addSep();
+      acc += "/" + seg;
+      addCrumb(seg, acc);
+    });
+    return;
+  }
+
+  const parts = st.path.split(/[\\/]+/).filter(Boolean);
+  let acc = "";
+  parts.forEach((seg, idx) => {
+    addSep();
+    if (idx === 0 && /^[A-Za-z]:$/.test(seg)) {
+      acc = seg + "\\";
+    } else {
+      acc = acc.endsWith("\\") ? acc + seg : (acc ? acc + "\\" + seg : seg);
+    }
+    addCrumb(seg, acc);
+  });
+}
+
+function renderFilePane(side) {
+  const st = filePaneState[side];
+  renderFileRoots(side);
+  renderFileBreadcrumb(side);
+
+  const listEl = document.getElementById(side === "local" ? "fileLocalList" : "fileRemoteList");
+  const selAllEl = document.getElementById(side === "local" ? "fileLocalSelectAll" : "fileRemoteSelectAll");
+  if (!listEl) return;
+  listEl.innerHTML = "";
+
+  const q = (st.search || "").trim().toLowerCase();
+  const visible = st.entries.filter((e) => !q || String(e.name || "").toLowerCase().includes(q));
+
+  if (selAllEl) {
+    const selectable = visible.filter((e) => !e.isDrive);
+    selAllEl.checked = selectable.length > 0 && selectable.every((e) => st.selected.has(e.path));
+  }
+
+  if (st.loading && st.entries.length === 0) {
+    listEl.innerHTML = `<div class="file-empty-state">正在读取目录...</div>`;
+    syncPaneActionButtons(side);
+    return;
+  }
+  if (st.error && st.entries.length === 0) {
+    listEl.innerHTML = `<div class="file-empty-state">${escapeHtmlSimple(st.error)}</div>`;
+    syncPaneActionButtons(side);
+    return;
+  }
+  if (st.permissionDenied && st.entries.length === 0) {
+    listEl.innerHTML = `<div class="file-empty-state">${escapeHtmlSimple(st.permissionHint || "权限不足")}</div>`;
+    syncPaneActionButtons(side);
+    return;
+  }
+  if (visible.length === 0) {
+    listEl.innerHTML = `<div class="file-empty-state">${q ? "没有匹配的文件或文件夹" : "此文件夹为空，可直接拖入文件上传"}</div>`;
+    syncPaneActionButtons(side);
+    return;
+  }
+
+  const missingIcons = new Map();
+  visible.forEach((entry) => {
+    const row = document.createElement("div");
+    const isSel = st.selected.has(entry.path);
+    row.className = `file-entry-row${isSel ? " selected" : ""}`;
+    row.dataset.side = side;
+    row.dataset.filePath = entry.path;
+    row.dataset.isDir = entry.isDir ? "true" : "false";
+    row.draggable = !entry.isDrive;
+
+    const chkCell = document.createElement("div");
+    chkCell.className = "file-col-chk";
+    const chk = document.createElement("input");
+    chk.type = "checkbox";
+    chk.checked = isSel;
+    chk.disabled = Boolean(entry.isDrive);
+    chk.onclick = (ev) => {
+      ev.stopPropagation();
+      if (chk.checked) st.selected.add(entry.path);
+      else st.selected.delete(entry.path);
+      renderFilePane(side);
+    };
+    chkCell.appendChild(chk);
+
+    const nameCell = document.createElement("div");
+    nameCell.className = "file-entry-namecell";
+    const icon = document.createElement("span");
+    icon.className = "file-entry-icon";
+    const iconKey = computeFileIconKey(side, entry);
+    icon.dataset.iconKey = iconKey;
+    const cachedUrl = fileIconCache.get(iconKey);
+    if (cachedUrl) {
+      const img = document.createElement("img");
+      img.className = "file-entry-sysicon";
+      img.alt = "";
+      img.draggable = false;
+      img.src = cachedUrl;
+      icon.appendChild(img);
+    } else {
+      icon.innerHTML = buildFileEntrySvg(entry);
+      if (!missingIcons.has(iconKey)) {
+        missingIcons.set(iconKey, {
+          key: iconKey,
+          path: entry.path || entry.name || "",
+          isDir: Boolean(entry.isDir),
+          isDrive: Boolean(entry.isDrive),
+          isLocal: side === "local",
+        });
+      }
+    }
+    const nameTxt = document.createElement("span");
+    nameTxt.className = "file-entry-name";
+    nameTxt.title = entry.path;
+    nameTxt.textContent = entry.name;
+    nameCell.appendChild(icon);
+    nameCell.appendChild(nameTxt);
+
+    const sizeCell = document.createElement("span");
+    sizeCell.className = "file-entry-size mono-small";
+    if (entry.isDrive && entry.totalBytes > 0) {
+      sizeCell.textContent = `剩 ${formatBytesHuman(entry.freeBytes)}`;
+    } else if (entry.isDir) {
+      sizeCell.textContent = "--";
+    } else {
+      sizeCell.textContent = formatBytesHuman(entry.size);
+    }
+
+    const timeCell = document.createElement("span");
+    timeCell.className = "file-entry-time mono-small";
+    timeCell.textContent = entry.isDrive ? "" : formatEntryTimeShort(entry.modTimeMs);
+
+    row.appendChild(chkCell);
+    row.appendChild(nameCell);
+    row.appendChild(sizeCell);
+    row.appendChild(timeCell);
+
+    row.onclick = (ev) => {
+      if (entry.isDrive) {
+        void loadFilePane(side, entry.path, false);
+        return;
+      }
+      if (ev.ctrlKey || ev.metaKey) {
+        if (st.selected.has(entry.path)) st.selected.delete(entry.path);
+        else st.selected.add(entry.path);
+      } else {
+        st.selected.clear();
+        st.selected.add(entry.path);
+      }
+      renderFilePane(side);
+    };
+    row.ondblclick = () => {
+      if (entry.isDir || entry.isDrive) {
+        void loadFilePane(side, entry.path, false);
+        return;
+      }
+      if (side === "local") {
+        void handleOpenLocalFile(entry);
+      } else {
+        void handleOpenRemoteFile(entry);
+      }
+    };
+
+    row.addEventListener("dragstart", (ev) => {
+      if (entry.isDrive) {
+        ev.preventDefault();
+        return;
+      }
+      const paths = st.selected.has(entry.path) ? [...st.selected] : [entry.path];
+      fileDragState = { sourceSide: side, paths };
+      try {
+        ev.dataTransfer.effectAllowed = "copy";
+        ev.dataTransfer.setData("text/plain", JSON.stringify(fileDragState));
+      } catch {
+        // Ignore drag data restrictions.
+      }
+    });
+    row.addEventListener("dragend", () => {
+      fileDragState = null;
+      clearFileDropHighlights();
+    });
+
+    listEl.appendChild(row);
+  });
+
+  syncPaneActionButtons(side);
+  if (missingIcons.size > 0) {
+    void requestMissingFileIcons([...missingIcons.values()]);
+  }
+}
+
+const perFileWindowsIconExts = new Set([".exe", ".lnk", ".ico", ".url", ".msi", ".scr", ".cur", ".ani", ".appref-ms"]);
+
+function computeFileIconKey(side, entry) {
+  const isLocal = side === "local";
+  if (entry.isDrive) {
+    return isLocal ? `drive:local:${String(entry.path || "").toLowerCase()}` : "drive:remote";
+  }
+  if (entry.isDir) {
+    return isLocal ? `dir:local:${String(entry.path || "").toLowerCase()}` : "dir:generic";
+  }
+  const name = String(entry.name || entry.path || "");
+  const dot = name.lastIndexOf(".");
+  const ext = dot > 0 ? name.slice(dot).toLowerCase() : "";
+  if (isLocal && perFileWindowsIconExts.has(ext)) {
+    return `path:local:${String(entry.path || "").toLowerCase()}`;
+  }
+  return `ext:${ext}`;
+}
+
+async function requestMissingFileIcons(items) {
+  const api = appApi();
+  if (!api?.GetFileIcons || !Array.isArray(items) || items.length === 0) return;
+  const chunkSize = 120;
+  for (let i = 0; i < items.length; i += chunkSize) {
+    const chunk = items.slice(i, i + chunkSize);
+    try {
+      const result = await api.GetFileIcons(chunk);
+      if (!result || typeof result !== "object") continue;
+      let anyUpdated = false;
+      for (const [k, url] of Object.entries(result)) {
+        if (url) {
+          fileIconCache.set(k, url);
+          anyUpdated = true;
+        }
+      }
+      if (anyUpdated) {
+        document.querySelectorAll("#tab-files .file-entry-icon[data-icon-key]").forEach((el) => {
+          const k = el.dataset.iconKey;
+          const url = k ? (result[k] || fileIconCache.get(k)) : "";
+          if (!url) return;
+          const existingImg = el.querySelector("img.file-entry-sysicon");
+          if (existingImg && existingImg.src === url) return;
+          el.innerHTML = "";
+          const img = document.createElement("img");
+          img.className = "file-entry-sysicon";
+          img.alt = "";
+          img.draggable = false;
+          img.src = url;
+          el.appendChild(img);
+        });
+      }
+    } catch {
+      // Ignore icon lookup failure; fallback SVG stays visible.
+    }
+  }
+}
+
+async function handleOpenLocalFile(entry) {
+  const api = appApi();
+  if (!api?.OpenLocalFile || !entry?.path) return;
+  try {
+    await api.OpenLocalFile(entry.path);
+  } catch (err) {
+    showToast(`打开本地文件失败：${err?.message || err}`, true);
+  }
+}
+
+async function handleOpenRemoteFile(entry) {
+  const api = appApi();
+  if (!api?.OpenRemoteFile || !entry?.path || !fileSelectedPeerId) return;
+  if (fileOpeningRemotePaths.has(entry.path)) {
+    showToast(`正在打开 ${entry.name}，请稍候...`);
+    return;
+  }
+  const sizeBytes = Number(entry.size || 0);
+  if (sizeBytes > 200 * 1024 * 1024) {
+    const ok = await openFilePromptModal({
+      title: "打开远程大文件",
+      desc: `文件「${entry.name}」大小为 ${formatBytesHuman(sizeBytes)}，需要先下载到本地缓存目录后再打开，是否继续？`,
+      showInput: false,
+      confirmText: "下载并打开",
+    });
+    if (!ok) return;
+  }
+
+  fileOpeningRemotePaths.add(entry.path);
+  showToast(`正在下载并打开 ${entry.name}...`);
+  try {
+    const res = await api.OpenRemoteFile(fileSelectedPeerId, entry.path);
+    if (res?.autoSyncText) {
+      showToast(`已打开 ${entry.name}（保存修改后将自动同步回对端）`);
+    } else {
+      showToast(`已打开 ${entry.name}`);
+    }
+  } catch (err) {
+    showToast(`打开远程文件失败：${err?.message || err}`, true);
+  } finally {
+    fileOpeningRemotePaths.delete(entry.path);
+    void refreshFileTransferQueue();
+  }
+}
+
+function normPathCompare(p) {
+  return String(p || "").replace(/[\\/]+$/, "").toLowerCase();
+}
+
+function handleRemoteFileSyncedEvent(ev) {
+  if (!ev) return;
+  if (ev.ok) {
+    showToast(`远程文件已自动保存同步：${ev.fileName || "文件"}`);
+    if (
+      isFilesTabActive() &&
+      ev.peerId === fileSelectedPeerId &&
+      normPathCompare(filePaneState.remote.path) === normPathCompare(ev.remoteDir)
+    ) {
+      void loadFilePane("remote", filePaneState.remote.path, false);
+    }
+    void refreshFileTransferQueue();
+  } else {
+    showToast(`自动同步 ${ev.fileName || "远程文件"} 失败：${ev.error || "未知错误"}`, true);
+  }
+}
+
+function buildFileEntrySvg(entry) {
+  if (entry.isDrive) {
+    return `<svg width="15" height="15" viewBox="0 0 16 16" fill="none"><rect x="1.75" y="4" width="12.5" height="8" rx="1.75" stroke="#60a5fa" stroke-width="1.35"/><circle cx="11.3" cy="8" r="0.95" fill="#60a5fa"/></svg>`;
+  }
+  if (entry.isDir) {
+    return `<svg width="15" height="15" viewBox="0 0 16 16" fill="none"><path d="M1.75 3.6c0-.55.45-1 1-1h3.15c.3 0 .58.14.77.38l.83 1.02h5.75c.55 0 1 .45 1 1v6.9c0 .55-.45 1-1 1H2.75c-.55 0-1-.45-1-1V3.6z" fill="rgba(245,158,11,0.18)" stroke="#f59e0b" stroke-width="1.3" stroke-linejoin="round"/></svg>`;
+  }
+  const lower = String(entry.name || "").toLowerCase();
+  const isMedia = /\.(png|jpe?g|gif|webp|bmp|svg|mp4|mkv|mov|avi|webm)$/.test(lower);
+  const strokeColor = isMedia ? "#7dd3fc" : "#a1a1aa";
+  return `<svg width="15" height="15" viewBox="0 0 16 16" fill="none"><path d="M3.5 1.8h5.6L12.5 5.2v9a1 1 0 0 1-1 1h-8a1 1 0 0 1-1-1V2.8a1 1 0 0 1 1-1z" stroke="${strokeColor}" stroke-width="1.25" stroke-linejoin="round"/><path d="M8.8 1.9v3.4h3.5" stroke="${strokeColor}" stroke-width="1.15" stroke-linejoin="round"/></svg>`;
+}
+
+function escapeHtmlSimple(s) {
+  return String(s || "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;");
+}
+
+function syncPaneActionButtons(side) {
+  const st = filePaneState[side];
+  const selCount = st.selected.size;
+  if (side === "local") {
+    document.getElementById("fileLocalMkdirBtn").disabled = st.path === "";
+    document.getElementById("fileLocalRenameBtn").disabled = selCount !== 1;
+    document.getElementById("fileLocalDeleteBtn").disabled = selCount === 0;
+    document.getElementById("fileUploadBtn").disabled = selCount === 0 || !fileSelectedPeerId;
+  } else {
+    document.getElementById("fileRemoteMkdirBtn").disabled = st.path === "" || !fileSelectedPeerId || st.unsupported;
+    document.getElementById("fileRemoteRenameBtn").disabled = selCount !== 1 || !fileSelectedPeerId || st.unsupported;
+    document.getElementById("fileRemoteDeleteBtn").disabled = selCount === 0 || !fileSelectedPeerId || st.unsupported;
+    document.getElementById("fileDownloadBtn").disabled = selCount === 0 || !fileSelectedPeerId || st.unsupported;
+  }
+}
+
+function openFilePromptModal({ title, desc = "", showInput = true, inputLabel = "名称", initialValue = "", danger = false, confirmText = "确定" }) {
+  const modal = document.getElementById("filePromptModal");
+  if (!modal) return Promise.resolve(null);
+  document.getElementById("filePromptTitle").textContent = title;
+  const descEl = document.getElementById("filePromptDesc");
+  descEl.textContent = desc;
+  descEl.classList.toggle("hidden", !desc);
+  const fieldEl = document.getElementById("filePromptField");
+  fieldEl.classList.toggle("hidden", !showInput);
+  document.getElementById("filePromptLabel").textContent = inputLabel;
+  const inp = document.getElementById("filePromptInput");
+  inp.value = initialValue;
+  const confirmBtn = document.getElementById("filePromptConfirmBtn");
+  confirmBtn.textContent = danger ? "确认删除" : confirmText;
+  confirmBtn.className = `btn ${danger ? "btn-danger-outline" : "btn-primary"}`;
+  modal.classList.remove("hidden");
+  if (showInput) {
+    setTimeout(() => {
+      inp.focus();
+      inp.select();
+    }, 20);
+  }
+  return new Promise((resolve) => {
+    filePromptResolver = (accepted) => {
+      modal.classList.add("hidden");
+      filePromptResolver = null;
+      if (!accepted) resolve(null);
+      else resolve(showInput ? inp.value.trim() : true);
+    };
+  });
+}
+
+async function handleCreateFolder(side) {
+  const st = filePaneState[side];
+  if (!st.path) {
+    showToast("请先进入具体目录后再新建文件夹", true);
+    return;
+  }
+  const name = await openFilePromptModal({
+    title: "新建文件夹",
+    inputLabel: `在 ${st.path} 中新建文件夹`,
+    initialValue: "新建文件夹",
+  });
+  if (!name) return;
+  try {
+    if (side === "local") {
+      await appApi().CreateLocalFolder(st.path, name);
+    } else {
+      await appApi().CreateRemoteFolder(fileSelectedPeerId, st.path, name);
+    }
+    await loadFilePane(side, st.path, false);
+    showToast(`已创建文件夹：${name}`);
+  } catch (err) {
+    showToast(`创建失败：${err?.message || err}`, true);
+  }
+}
+
+async function handleRenameEntry(side) {
+  const st = filePaneState[side];
+  const paths = [...st.selected];
+  if (paths.length !== 1) return;
+  const entry = st.entries.find((e) => e.path === paths[0]);
+  if (!entry || entry.isDrive) return;
+  const nextName = await openFilePromptModal({
+    title: "重命名",
+    inputLabel: "输入新名称",
+    initialValue: entry.name,
+  });
+  if (!nextName || nextName === entry.name) return;
+  try {
+    if (side === "local") {
+      await appApi().RenameLocalFile(entry.path, nextName);
+    } else {
+      await appApi().RenameRemoteFile(fileSelectedPeerId, entry.path, nextName);
+    }
+    await loadFilePane(side, st.path, false);
+    showToast(`已重命名为 ${nextName}`);
+  } catch (err) {
+    showToast(`重命名失败：${err?.message || err}`, true);
+  }
+}
+
+async function handleDeleteEntries(side) {
+  const st = filePaneState[side];
+  const paths = [...st.selected];
+  if (paths.length === 0) return;
+  const confirmed = await openFilePromptModal({
+    title: "确认删除",
+    desc: `确定永久删除选中的 ${paths.length} 项（含文件夹内全部内容）吗？此操作不可撤销。`,
+    showInput: false,
+    danger: true,
+  });
+  if (!confirmed) return;
+  try {
+    const cnt = side === "local"
+      ? await appApi().DeleteLocalFiles(paths)
+      : await appApi().DeleteRemoteFiles(fileSelectedPeerId, paths);
+    await loadFilePane(side, st.path, false);
+    showToast(`已删除 ${cnt} 项`);
+  } catch (err) {
+    showToast(`删除失败：${err?.message || err}`, true);
+  }
+}
+
+async function triggerFileUpload(localPaths, destDirOverride = "") {
+  const api = appApi();
+  if (!api || !fileSelectedPeerId || !Array.isArray(localPaths) || localPaths.length === 0) return;
+  const destDir = destDirOverride || filePaneState.remote.path || filePaneState.remote.defaultDropDir || "";
+  try {
+    const task = await api.StartFileUpload(fileSelectedPeerId, localPaths, destDir, selectedConflictPolicy());
+    fileQueueExpanded = true;
+    showToast(`已加入上传队列：${task.displayName}`);
+    await refreshFileTransferQueue();
+  } catch (err) {
+    showToast(`启动上传失败：${err?.message || err}`, true);
+  }
+}
+
+async function triggerFileDownload(remotePaths, destDirOverride = "") {
+  const api = appApi();
+  if (!api || !fileSelectedPeerId || !Array.isArray(remotePaths) || remotePaths.length === 0) return;
+  const destDir = destDirOverride || filePaneState.local.path || filePaneState.local.defaultDropDir || "";
+  try {
+    const task = await api.StartFileDownload(fileSelectedPeerId, remotePaths, destDir, selectedConflictPolicy());
+    fileQueueExpanded = true;
+    showToast(`已加入下载队列：${task.displayName}`);
+    await refreshFileTransferQueue();
+  } catch (err) {
+    showToast(`启动下载失败：${err?.message || err}`, true);
+  }
+}
+
+function clearFileDropHighlights() {
+  document.getElementById("fileLocalDropZone")?.classList.remove("drop-active");
+  document.getElementById("fileRemoteDropZone")?.classList.remove("drop-active");
+  document.querySelectorAll(".file-entry-row.row-drop-target").forEach((el) => el.classList.remove("row-drop-target"));
+}
+
+function resolveHoveredDropFolder(side, targetEl) {
+  const row = targetEl?.closest?.(`.file-entry-row[data-side="${side}"][data-is-dir="true"]`);
+  return row ? (row.dataset.filePath || "") : "";
+}
+
+async function handleWailsOSFileDrop(ev) {
+  const paths = ev?.paths;
+  if (!Array.isArray(paths) || paths.length === 0) return;
+  if (fileAvailablePeers.length === 0) {
+    showToast("当前没有活跃的远控连接，无法上传文件", true);
+    return;
+  }
+  if (!isFilesTabActive()) {
+    switchTab("files");
+  }
+  let destDir = filePaneState.remote.path || filePaneState.remote.defaultDropDir || "";
+  const x = Number(ev?.x || 0);
+  const y = Number(ev?.y || 0);
+  const dpr = window.devicePixelRatio || 1;
+  const el = document.elementFromPoint(x, y) || (dpr > 1 ? document.elementFromPoint(x / dpr, y / dpr) : null);
+  const hoveredDir = resolveHoveredDropFolder("remote", el);
+  if (hoveredDir) {
+    destDir = hoveredDir;
+  }
+  await triggerFileUpload(paths, destDir);
+}
+
+async function refreshFileTransferQueue() {
+  const api = appApi();
+  if (!api?.ListFileTransfers) return;
+  try {
+    const tasks = (await api.ListFileTransfers()) || [];
+    let runningCount = 0;
+    let totalSpeed = 0;
+    let needRefreshRemote = false;
+    let needRefreshLocal = false;
+
+    tasks.forEach((t) => {
+      if (t.status === "queued" || t.status === "running") {
+        runningCount++;
+        totalSpeed += Number(t.speedBytesPerSec || 0);
+      } else if ((t.status === "done" || t.status === "failed") && !fileSeenFinishedTasks.has(t.id)) {
+        fileSeenFinishedTasks.add(t.id);
+        if (t.status === "done") {
+          if (t.direction === "upload") needRefreshRemote = true;
+          else needRefreshLocal = true;
+        }
+      }
+    });
+
+    fileActiveTaskCount = runningCount;
+    const navBadge = document.getElementById("navFilesBadge");
+    if (navBadge) {
+      navBadge.classList.toggle("hidden", runningCount === 0);
+      if (runningCount > 0) navBadge.textContent = String(runningCount);
+    }
+
+    renderFileTransferDock(tasks, runningCount, totalSpeed);
+    if (isFilesTabActive()) {
+      if (needRefreshRemote && fileSelectedPeerId) void loadFilePane("remote", filePaneState.remote.path, false);
+      if (needRefreshLocal) void loadFilePane("local", filePaneState.local.path, false);
+    }
+
+    if (fileQueuePollTimer) {
+      clearTimeout(fileQueuePollTimer);
+      fileQueuePollTimer = null;
+    }
+    if (runningCount > 0 && isUiVisibleForPolling()) {
+      fileQueuePollTimer = setTimeout(() => { void refreshFileTransferQueue(); }, 650);
+    }
+  } catch {
+    // Ignore transient poll errors.
+  }
+}
+
+function renderFileTransferDock(tasks, runningCount, totalSpeed) {
+  const summaryEl = document.getElementById("fileQueueSummary");
+  const speedEl = document.getElementById("fileQueueSpeed");
+  const listEl = document.getElementById("fileTransferList");
+  const toggleBtn = document.getElementById("fileToggleQueueBtn");
+  if (summaryEl) {
+    if (tasks.length === 0) {
+      summaryEl.textContent = "暂无任务";
+      summaryEl.className = "tag";
+    } else if (runningCount > 0) {
+      summaryEl.textContent = `${runningCount} 进行中 / 共 ${tasks.length}`;
+      summaryEl.className = "tag tag-success";
+    } else {
+      summaryEl.textContent = `已完成 ${tasks.length} 项`;
+      summaryEl.className = "tag";
+    }
+  }
+  if (speedEl) {
+    speedEl.textContent = runningCount > 0 && totalSpeed > 0 ? formatSpeedHuman(totalSpeed) : "";
+  }
+  if (toggleBtn) {
+    toggleBtn.textContent = fileQueueExpanded ? "收起" : "展开";
+  }
+  if (!listEl) return;
+  listEl.classList.toggle("hidden", !fileQueueExpanded || tasks.length === 0);
+  listEl.innerHTML = "";
+
+  tasks.forEach((t) => {
+    const row = document.createElement("div");
+    row.className = "file-task-row";
+    const pct = t.totalBytes > 0
+      ? Math.min(100, Math.round((Number(t.transferredBytes || 0) / Number(t.totalBytes)) * 100))
+      : (t.status === "done" ? 100 : (t.totalFiles > 0 ? Math.min(100, Math.round((t.doneFiles / t.totalFiles) * 100)) : 0));
+
+    const top = document.createElement("div");
+    top.className = "file-task-top";
+
+    const meta = document.createElement("div");
+    meta.className = "file-task-meta";
+    const dirTag = document.createElement("span");
+    dirTag.className = `tag ${t.direction === "upload" ? "tag-success" : ""}`;
+    const dirSvgPath = t.direction === "upload"
+      ? "M47.104 453.632q0-43.008 20.992-57.856t66.048-14.848q20.48 0 64.512 0.512t93.696 0.512 96.768 0.512 74.752 0.512q38.912 1.024 61.44-6.656t22.528-35.328q0-20.48 1.536-48.64t1.536-48.64q1.024-35.84 20.48-45.568t49.152 14.848q30.72 24.576 71.68 58.368t84.992 69.12 86.016 69.632 74.752 59.904q29.696 24.576 30.208 46.592t-28.16 45.568q-29.696 24.576-70.144 56.32t-83.968 65.536-85.504 67.072-74.752 58.88q-35.84 28.672-58.88 21.504t-22.016-44.032l0-24.576 0-29.696q0-15.36-0.512-30.208t-0.512-27.136q0-25.6-15.36-32.256t-41.984-6.656q-29.696 0-77.824-0.512t-100.352-0.512-101.376-0.512-79.872-0.512q-13.312 0-27.648-2.56t-26.112-9.728-18.944-20.992-7.168-37.376q0-27.648-0.512-53.248t0.512-57.344z"
+      : "M966.656 567.296q0 43.008-20.48 58.368t-65.536 15.36l-64.512 0q-44.032 0-93.696 0.512t-96.768 0.512l-74.752 0q-38.912 0-61.952 7.68t-22.016 35.328q0 20.48-1.024 48.64t-1.024 49.664q0 35.84-19.456 45.568t-50.176-13.824q-30.72-24.576-72.704-57.856t-85.504-68.096-86.016-68.608-75.264-59.392q-30.72-24.576-31.232-46.592t28.16-45.568q28.672-24.576 68.608-56.832t82.944-66.56 84.48-68.096 74.24-60.416q35.84-28.672 58.88-22.016t23.04 43.52l0 25.6q0 14.336 0.512 29.696t1.024 30.208 0.512 26.112q1.024 25.6 16.384 32.256t41.984 6.656q29.696 0 77.824-0.512t100.352-0.512 101.376-0.512 79.872-0.512q13.312 0 27.648 2.048t26.112 9.728 19.456 21.504 7.68 36.352q0 27.648 0.512 53.248t0.512 57.344z";
+    const dirLabel = t.direction === "upload" ? "上传" : "下载";
+    dirTag.innerHTML = `<svg class="file-tag-svg" viewBox="0 0 1024 1024" aria-hidden="true"><path fill="currentColor" d="${dirSvgPath}"></path></svg><span>${dirLabel}</span>`;
+    const title = document.createElement("span");
+    title.className = "file-task-title";
+    title.textContent = t.displayName || "传输任务";
+    title.title = `${t.displayName} → ${t.destDir}`;
+    meta.appendChild(dirTag);
+    meta.appendChild(title);
+
+    const right = document.createElement("div");
+    right.className = "btn-row";
+    const detail = document.createElement("span");
+    detail.className = "muted mono-small";
+    if (t.status === "running") {
+      const spd = formatSpeedHuman(t.speedBytesPerSec);
+      detail.textContent = `${pct}% · ${formatBytesHuman(t.transferredBytes)}/${formatBytesHuman(t.totalBytes || t.transferredBytes)}${spd ? ` · ${spd}` : ""}`;
+    } else if (t.status === "queued") {
+      detail.textContent = "等待中";
+    } else if (t.status === "done") {
+      detail.textContent = t.skippedFiles > 0 ? `完成 (跳过 ${t.skippedFiles})` : "已完成";
+    } else if (t.status === "canceled") {
+      detail.textContent = "已取消";
+    } else {
+      detail.textContent = t.error ? `失败: ${t.error}` : "失败";
+    }
+    right.appendChild(detail);
+
+    if (t.status === "queued" || t.status === "running") {
+      const cBtn = document.createElement("button");
+      cBtn.type = "button";
+      cBtn.className = "btn btn-xs btn-ghost";
+      cBtn.textContent = "取消";
+      cBtn.onclick = async () => {
+        await appApi()?.CancelFileTransfer?.(t.peerId || "", t.id);
+        void refreshFileTransferQueue();
+      };
+      right.appendChild(cBtn);
+    } else if (t.status === "failed" || t.status === "canceled") {
+      const rBtn = document.createElement("button");
+      rBtn.type = "button";
+      rBtn.className = "btn btn-xs btn-outline";
+      rBtn.textContent = "重试";
+      rBtn.onclick = async () => {
+        try {
+          await appApi()?.RetryFileTransfer?.(t.peerId || "", t.id);
+          void refreshFileTransferQueue();
+        } catch (err) {
+          showToast(`重试失败：${err?.message || err}`, true);
+        }
+      };
+      right.appendChild(rBtn);
+    }
+
+    top.appendChild(meta);
+    top.appendChild(right);
+
+    const track = document.createElement("div");
+    track.className = "file-task-prog-track";
+    const fill = document.createElement("div");
+    fill.className = `file-task-prog-fill${t.status === "done" ? " is-done" : t.status === "failed" ? " is-failed" : ""}`;
+    fill.style.width = `${pct}%`;
+    track.appendChild(fill);
+
+    row.appendChild(top);
+    row.appendChild(track);
+    listEl.appendChild(row);
+  });
+}
+
+function wirePaneDropZone(side) {
+  const zone = document.getElementById(side === "local" ? "fileLocalDropZone" : "fileRemoteDropZone");
+  if (!zone) return;
+
+  zone.addEventListener("dragover", (ev) => {
+    if (!fileDragState || fileDragState.sourceSide === side) return;
+    ev.preventDefault();
+    ev.dataTransfer.dropEffect = "copy";
+    zone.classList.add("drop-active");
+    document.querySelectorAll(`.file-entry-row[data-side="${side}"].row-drop-target`).forEach((el) => {
+      el.classList.remove("row-drop-target");
+    });
+    const row = ev.target?.closest?.(`.file-entry-row[data-side="${side}"][data-is-dir="true"]`);
+    if (row) row.classList.add("row-drop-target");
+  });
+
+  zone.addEventListener("dragleave", (ev) => {
+    if (!zone.contains(ev.relatedTarget)) {
+      zone.classList.remove("drop-active");
+      zone.querySelectorAll(".row-drop-target").forEach((el) => el.classList.remove("row-drop-target"));
+    }
+  });
+
+  zone.addEventListener("drop", (ev) => {
+    if (!fileDragState || fileDragState.sourceSide === side) return;
+    ev.preventDefault();
+    const hoveredDir = resolveHoveredDropFolder(side, ev.target);
+    const draggedPaths = [...fileDragState.paths];
+    const fromSide = fileDragState.sourceSide;
+    fileDragState = null;
+    clearFileDropHighlights();
+    if (fromSide === "local" && side === "remote") {
+      void triggerFileUpload(draggedPaths, hoveredDir);
+    } else if (fromSide === "remote" && side === "local") {
+      void triggerFileDownload(draggedPaths, hoveredDir);
+    }
+  });
+}
+
+function wireFileTransferEvents() {
+  window.addEventListener("dragover", (ev) => {
+    if (!fileDragState) {
+      ev.preventDefault();
+    }
+  });
+  window.addEventListener("drop", (ev) => {
+    if (!fileDragState) {
+      ev.preventDefault();
+    }
+  });
+
+  document.getElementById("filePeerSelect")?.addEventListener("change", (ev) => {
+    fileSelectedPeerId = ev.target.value || "";
+    updateRemotePeerHeader();
+    filePaneState.remote.initialized = false;
+    void loadFilePane("remote", "", true);
+  });
+  document.getElementById("fileShowHiddenCheck")?.addEventListener("change", () => {
+    void loadFilePane("local", filePaneState.local.path, false);
+    if (fileSelectedPeerId) void loadFilePane("remote", filePaneState.remote.path, false);
+  });
+  document.getElementById("fileRefreshAllBtn")?.addEventListener("click", async () => {
+    fileIconCache.clear();
+    try {
+      await appApi()?.ClearFileIconCache?.();
+    } catch {
+      // Ignore cache clear failure.
+    }
+    void loadFilePane("local", filePaneState.local.path, true);
+    if (fileSelectedPeerId) void loadFilePane("remote", filePaneState.remote.path, true);
+    void refreshFileTransferQueue();
+  });
+
+  ["local", "remote"].forEach((side) => {
+    const cap = side === "local" ? "Local" : "Remote";
+    ["Roots", "Breadcrumb"].forEach((part) => {
+      const strip = document.getElementById(`file${cap}${part}`);
+      strip?.addEventListener("wheel", (ev) => {
+        if (strip.scrollWidth <= strip.clientWidth) return;
+        const delta = Math.abs(ev.deltaY) >= Math.abs(ev.deltaX) ? ev.deltaY : ev.deltaX;
+        if (delta !== 0) {
+          ev.preventDefault();
+          strip.scrollLeft += delta;
+        }
+      }, { passive: false });
+    });
+    document.getElementById(`file${cap}UpBtn`)?.addEventListener("click", () => {
+      void loadFilePane(side, filePaneState[side].parentPath, false);
+    });
+    document.getElementById(`file${cap}Search`)?.addEventListener("input", (ev) => {
+      filePaneState[side].search = ev.target.value || "";
+      renderFilePane(side);
+    });
+    document.getElementById(`file${cap}SelectAll`)?.addEventListener("change", (ev) => {
+      const st = filePaneState[side];
+      st.selected.clear();
+      if (ev.target.checked) {
+        const q = (st.search || "").trim().toLowerCase();
+        st.entries.forEach((e) => {
+          if (!e.isDrive && (!q || e.name.toLowerCase().includes(q))) {
+            st.selected.add(e.path);
+          }
+        });
+      }
+      renderFilePane(side);
+    });
+    document.getElementById(`file${cap}MkdirBtn`)?.addEventListener("click", () => void handleCreateFolder(side));
+    document.getElementById(`file${cap}RenameBtn`)?.addEventListener("click", () => void handleRenameEntry(side));
+    document.getElementById(`file${cap}DeleteBtn`)?.addEventListener("click", () => void handleDeleteEntries(side));
+    wirePaneDropZone(side);
+  });
+
+  document.getElementById("fileUploadBtn")?.addEventListener("click", () => {
+    void triggerFileUpload([...filePaneState.local.selected]);
+  });
+  document.getElementById("fileDownloadBtn")?.addEventListener("click", () => {
+    void triggerFileDownload([...filePaneState.remote.selected]);
+  });
+
+  document.getElementById("fileToggleQueueBtn")?.addEventListener("click", () => {
+    fileQueueExpanded = !fileQueueExpanded;
+    void refreshFileTransferQueue();
+  });
+  document.getElementById("fileClearTransfersBtn")?.addEventListener("click", async () => {
+    await appApi()?.ClearFinishedFileTransfers?.();
+    await refreshFileTransferQueue();
+  });
+
+  document.getElementById("filePromptCancelBtn")?.addEventListener("click", () => filePromptResolver?.(false));
+  document.getElementById("filePromptConfirmBtn")?.addEventListener("click", () => filePromptResolver?.(true));
+  document.getElementById("filePromptInput")?.addEventListener("keydown", (ev) => {
+    if (ev.key === "Enter") filePromptResolver?.(true);
+    else if (ev.key === "Escape") filePromptResolver?.(false);
+  });
+  document.getElementById("filePromptModal")?.addEventListener("click", (ev) => {
+    if (ev.target === ev.currentTarget) filePromptResolver?.(false);
+  });
+}
+
+async function writePlainClipboardText(text) {
+  if (appApi()?.CopyText) {
+    await appApi().CopyText(text);
+    return;
+  }
+  if (window.runtime?.ClipboardSetText) {
+    await window.runtime.ClipboardSetText(text);
+    return;
+  }
+  if (navigator.clipboard?.writeText) {
+    await navigator.clipboard.writeText(text);
+  }
+}
+
+async function copyPlainText(text, successMsg) {
+  if (!text) return;
+  try {
+    await writePlainClipboardText(text);
+    if (successMsg) showToast(successMsg);
+  } catch (err) {
+    showToast(`复制失败：${err?.message || err}`, true);
+  }
+}
+
+async function readPlainClipboardText() {
+  try {
+    if (appApi()?.GetClipboardText) {
+      return String((await appApi().GetClipboardText()) || "");
+    }
+    if (window.runtime?.ClipboardGetText) {
+      return String((await window.runtime.ClipboardGetText()) || "");
+    }
+    if (navigator.clipboard?.readText) {
+      return String((await navigator.clipboard.readText()) || "");
+    }
+  } catch {
+    // Ignore benign errors when clipboard is empty or holds non-text data.
+  }
+  return "";
+}
+
+function wireEditContextMenu() {
+  const menuEl = document.getElementById("editContextMenu");
+  const editApi = window.BeyondBridgeEditMenu;
+  if (!menuEl || !editApi || menuEl.dataset.wired === "1") return;
+  menuEl.dataset.wired = "1";
+
+  const SELECTABLE_CONTAINER_SELECTOR = ".fp-box, .log-box, .vdd-cmd-box, .pin-digits, .update-notes-box";
+  let activeMenuCtx = null;
+
+  function closeEditContextMenu() {
+    activeMenuCtx = null;
+    if (!menuEl.classList.contains("hidden")) {
+      menuEl.classList.add("hidden");
+      menuEl.replaceChildren();
+    }
+  }
+
+  function isMacConsoleUI() {
+    if (currentSnapshot?.hostOs === "darwin") return true;
+    return /mac/i.test(navigator.platform || navigator.userAgent || "");
+  }
+
+  function readControlSelectionSnapshot(el) {
+    const tag = String(el.tagName || "").toUpperCase();
+    const isNativeControl = tag === "INPUT" || tag === "TEXTAREA";
+    const value = isNativeControl ? String(el.value || "") : String(el.textContent || "");
+    let selStart = null;
+    let selEnd = null;
+    let selectedText = "";
+    if (isNativeControl) {
+      try {
+        if (typeof el.selectionStart === "number" && typeof el.selectionEnd === "number") {
+          selStart = Math.max(0, Math.min(value.length, el.selectionStart));
+          selEnd = Math.max(selStart, Math.min(value.length, el.selectionEnd));
+          selectedText = value.slice(selStart, selEnd);
+        }
+      } catch {
+        selStart = null;
+        selEnd = null;
+      }
+    }
+    if (selStart === null) {
+      const selStr = window.getSelection()?.toString() || "";
+      selectedText = selStr;
+    }
+    return {
+      isNativeControl,
+      value,
+      selStart,
+      selEnd,
+      selectedText,
+      editable: editApi.isEditableTextElement(el),
+      password: editApi.isPasswordInputElement(el),
+      hasSelection: selectedText.length > 0,
+      hasValue: value.length > 0,
+      maxLength: typeof el.maxLength === "number" ? el.maxLength : -1,
+    };
+  }
+
+  function resolveEditMenuContext(ev) {
+    const rawTarget = ev.target;
+    const targetEl = rawTarget instanceof Element ? rawTarget : rawTarget?.parentElement;
+    if (!targetEl) return null;
+
+    const controlEl = targetEl.closest("input, textarea, [contenteditable='true'], [contenteditable='']");
+    if (controlEl && editApi.isTextControlElement(controlEl)) {
+      if (document.activeElement !== controlEl) {
+        try {
+          controlEl.focus({ preventScroll: true });
+        } catch {
+          controlEl.focus();
+        }
+      }
+      const snap = readControlSelectionSnapshot(controlEl);
+      return {
+        kind: "control",
+        targetEl: controlEl,
+        ...snap,
+      };
+    }
+
+    const containerEl = targetEl.closest(SELECTABLE_CONTAINER_SELECTOR);
+    const winSel = window.getSelection();
+    const selectedText = winSel ? winSel.toString() : "";
+    let selectionMatchesTarget = false;
+    if (selectedText.length > 0 && winSel && winSel.rangeCount > 0) {
+      try {
+        const range = winSel.getRangeAt(0);
+        const common = range.commonAncestorContainer;
+        const host = containerEl || targetEl;
+        selectionMatchesTarget = host.contains(common) || Boolean(common?.contains?.(host)) || Boolean(winSel.containsNode?.(targetEl, true));
+      } catch {
+        selectionMatchesTarget = false;
+      }
+    }
+
+    if (!containerEl && !selectionMatchesTarget) {
+      return null;
+    }
+
+    const scopeEl = containerEl || targetEl;
+    const scopeText = String(scopeEl.textContent || "");
+    return {
+      kind: "selection",
+      targetEl: scopeEl,
+      selectedText: selectionMatchesTarget ? selectedText : "",
+      hasSelection: selectionMatchesTarget && selectedText.length > 0,
+      hasValue: scopeText.trim().length > 0,
+      canSelectContainer: Boolean(containerEl),
+    };
+  }
+
+  function selectAllElementContents(el) {
+    const sel = window.getSelection();
+    if (!sel || !el) return;
+    const range = document.createRange();
+    range.selectNodeContents(el);
+    sel.removeAllRanges();
+    sel.addRange(range);
+  }
+
+  function restoreControlSelection(el, start, end) {
+    if (!el || !el.isConnected) return false;
+    try {
+      el.focus({ preventScroll: true });
+    } catch {
+      el.focus();
+    }
+    if (typeof start === "number" && typeof end === "number") {
+      try {
+        el.setSelectionRange(start, end);
+      } catch {
+        // Inputs like number might reject setSelectionRange.
+      }
+    }
+    return true;
+  }
+
+  function applyControlReplacement(el, start, end, insertedText, expectedValue, expectedCaret) {
+    if (!restoreControlSelection(el, start, end)) return;
+
+    if (typeof start === "number" && typeof end === "number") {
+      let execWorked = false;
+      try {
+        if (insertedText === "") {
+          execWorked = end > start ? Boolean(document.execCommand("delete")) : true;
+        } else {
+          execWorked = Boolean(document.execCommand("insertText", false, insertedText));
+        }
+      } catch {
+        execWorked = false;
+      }
+      if (!execWorked || String(el.value || "") !== expectedValue) {
+        try {
+          if (typeof el.setRangeText === "function") {
+            el.setRangeText(insertedText, start, end, "end");
+          }
+        } catch {
+          // Fallback below handles controls without setRangeText support.
+        }
+        if (String(el.value || "") !== expectedValue) {
+          el.value = expectedValue;
+        }
+        try {
+          el.setSelectionRange(expectedCaret, expectedCaret);
+        } catch {
+          // Ignore setSelectionRange errors.
+        }
+        el.dispatchEvent(new Event("input", { bubbles: true }));
+      }
+      return;
+    }
+
+    // Fallback for contentEditable / controls without selectionStart.
+    try {
+      if (insertedText === "") {
+        document.execCommand("delete");
+      } else {
+        document.execCommand("insertText", false, insertedText);
+      }
+    } catch {
+      // Best-effort edit.
+    }
+  }
+
+  async function executeMenuAction(actionId, ctx) {
+    if (!ctx || !ctx.targetEl || !ctx.targetEl.isConnected) return;
+
+    if (ctx.kind === "selection") {
+      if (actionId === "copy") {
+        const currentSel = window.getSelection()?.toString() || "";
+        const toCopy = currentSel || ctx.selectedText;
+        if (toCopy) await copyPlainText(toCopy, "");
+      } else if (actionId === "selectAll") {
+        selectAllElementContents(ctx.targetEl);
+      }
+      return;
+    }
+
+    const el = ctx.targetEl;
+    if (!ctx.isNativeControl) {
+      if (actionId === "selectAll") {
+        el.focus({ preventScroll: true });
+        selectAllElementContents(el);
+      } else if (actionId === "copy") {
+        const text = window.getSelection()?.toString() || ctx.selectedText;
+        if (text) await copyPlainText(text, "");
+      } else if (actionId === "cut") {
+        const text = window.getSelection()?.toString() || ctx.selectedText;
+        if (text) await copyPlainText(text, "");
+        el.focus({ preventScroll: true });
+        try { document.execCommand("delete"); } catch {}
+      } else if (actionId === "paste") {
+        const clip = await readPlainClipboardText();
+        if (!clip) return;
+        el.focus({ preventScroll: true });
+        try { document.execCommand("insertText", false, clip); } catch {}
+      } else if (actionId === "clear") {
+        el.focus({ preventScroll: true });
+        selectAllElementContents(el);
+        try { document.execCommand("delete"); } catch {}
+      }
+      return;
+    }
+
+    if (actionId === "selectAll") {
+      try {
+        el.focus({ preventScroll: true });
+      } catch {
+        el.focus();
+      }
+      if (typeof el.select === "function") {
+        el.select();
+      }
+      return;
+    }
+
+    if (actionId === "copy") {
+      if (!ctx.password && ctx.selectedText) {
+        await copyPlainText(ctx.selectedText, "");
+      }
+      restoreControlSelection(el, ctx.selStart, ctx.selEnd);
+      return;
+    }
+
+    if (actionId === "cut") {
+      if (!ctx.editable || ctx.password || !ctx.selectedText) return;
+      await copyPlainText(ctx.selectedText, "");
+      if (!el.isConnected) return;
+      const curVal = String(el.value || "");
+      const start = typeof ctx.selStart === "number" ? ctx.selStart : 0;
+      const end = typeof ctx.selEnd === "number" ? ctx.selEnd : start;
+      const expectedValue = curVal.slice(0, start) + curVal.slice(end);
+      applyControlReplacement(el, start, end, "", expectedValue, start);
+      return;
+    }
+
+    if (actionId === "paste") {
+      if (!ctx.editable) return;
+      const rawClip = await readPlainClipboardText();
+      if (!rawClip || !el.isConnected) return;
+      const singleLine = String(el.tagName || "").toUpperCase() === "INPUT";
+      const curVal = String(el.value || "");
+      const start = typeof ctx.selStart === "number" ? Math.min(curVal.length, ctx.selStart) : curVal.length;
+      const end = typeof ctx.selEnd === "number" ? Math.max(start, Math.min(curVal.length, ctx.selEnd)) : start;
+      const replacement = editApi.computePasteReplacement({
+        value: curVal,
+        selectionStart: start,
+        selectionEnd: end,
+        clipText: rawClip,
+        maxLength: ctx.maxLength,
+        singleLine,
+      });
+      if (!replacement.inserted && start === end) {
+        restoreControlSelection(el, start, end);
+        return;
+      }
+      applyControlReplacement(el, start, end, replacement.inserted, replacement.nextValue, replacement.nextCaret);
+      return;
+    }
+
+    if (actionId === "clear") {
+      if (!ctx.editable) return;
+      const curVal = String(el.value || "");
+      if (!curVal) {
+        restoreControlSelection(el, 0, 0);
+        return;
+      }
+      applyControlReplacement(el, 0, curVal.length, "", "", 0);
+    }
+  }
+
+  function renderAndPositionMenu(ctx, clientX, clientY) {
+    const items = editApi.buildEditMenuItems({
+      kind: ctx.kind,
+      editable: ctx.editable,
+      password: ctx.password,
+      hasSelection: ctx.hasSelection,
+      hasValue: ctx.hasValue,
+      canSelectContainer: ctx.canSelectContainer,
+      isMac: isMacConsoleUI(),
+    });
+    if (!items.length) {
+      closeEditContextMenu();
+      return;
+    }
+
+    activeMenuCtx = ctx;
+    menuEl.replaceChildren();
+    items.forEach((item) => {
+      if (item.type === "separator") {
+        const sep = document.createElement("div");
+        sep.className = "edit-context-sep";
+        sep.setAttribute("role", "separator");
+        menuEl.appendChild(sep);
+        return;
+      }
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "edit-context-item";
+      btn.dataset.action = item.id;
+      btn.setAttribute("role", "menuitem");
+      btn.disabled = !item.enabled;
+
+      const labelSpan = document.createElement("span");
+      labelSpan.textContent = item.label;
+      btn.appendChild(labelSpan);
+
+      if (item.shortcut) {
+        const scSpan = document.createElement("span");
+        scSpan.className = "edit-context-shortcut";
+        scSpan.textContent = item.shortcut;
+        btn.appendChild(scSpan);
+      }
+
+      btn.addEventListener("click", (ev) => {
+        ev.preventDefault();
+        ev.stopPropagation();
+        if (btn.disabled) return;
+        const captured = activeMenuCtx;
+        closeEditContextMenu();
+        void executeMenuAction(item.id, captured);
+      });
+      menuEl.appendChild(btn);
+    });
+
+    menuEl.style.left = "-9999px";
+    menuEl.style.top = "-9999px";
+    menuEl.classList.remove("hidden");
+    const rect = menuEl.getBoundingClientRect();
+    const pos = editApi.computeEditMenuPosition({
+      clientX,
+      clientY,
+      menuWidth: rect.width,
+      menuHeight: rect.height,
+      viewportWidth: window.innerWidth,
+      viewportHeight: window.innerHeight,
+    });
+    menuEl.style.left = `${pos.left}px`;
+    menuEl.style.top = `${pos.top}px`;
+  }
+
+  menuEl.addEventListener("mousedown", (ev) => {
+    ev.preventDefault();
+  });
+
+  menuEl.addEventListener("contextmenu", (ev) => {
+    ev.preventDefault();
+    ev.stopPropagation();
+  });
+
+  document.addEventListener("contextmenu", (ev) => {
+    const rawTarget = ev.target;
+    const targetEl = rawTarget instanceof Element ? rawTarget : rawTarget?.parentElement;
+    if (targetEl && targetEl.closest("#editContextMenu")) {
+      ev.preventDefault();
+      ev.stopPropagation();
+      return;
+    }
+
+    const ctx = resolveEditMenuContext(ev);
+    if (!ctx) {
+      closeEditContextMenu();
+      return;
+    }
+
+    ev.preventDefault();
+    ev.stopPropagation();
+    renderAndPositionMenu(ctx, ev.clientX, ev.clientY);
+  }, true);
+
+  document.addEventListener("mousedown", (ev) => {
+    if (!activeMenuCtx) return;
+    const targetEl = ev.target instanceof Element ? ev.target : ev.target?.parentElement;
+    if (targetEl && targetEl.closest("#editContextMenu")) return;
+    closeEditContextMenu();
+  }, true);
+
+  document.addEventListener("keydown", (ev) => {
+    if (!activeMenuCtx) return;
+    if (ev.key === "Escape") {
+      ev.preventDefault();
+      ev.stopPropagation();
+      ev.stopImmediatePropagation?.();
+      const target = activeMenuCtx.targetEl;
+      const capturedKind = activeMenuCtx.kind;
+      closeEditContextMenu();
+      if (target && target.isConnected && capturedKind !== "selection") {
+        try {
+          target.focus({ preventScroll: true });
+        } catch {
+          // Ignore focus restore failure.
+        }
+      }
+    }
+  }, true);
+
+  document.addEventListener("scroll", (ev) => {
+    if (!activeMenuCtx) return;
+    if (ev.target === menuEl || (ev.target instanceof Node && menuEl.contains(ev.target))) return;
+    closeEditContextMenu();
+  }, true);
+
+  window.addEventListener("blur", closeEditContextMenu);
+  window.addEventListener("resize", closeEditContextMenu);
+}

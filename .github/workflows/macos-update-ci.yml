@@ -1,8 +1,8 @@
 name: Mac update handoff verification
 on:
   push:
-    branches: [codex/mac-self-update]
-    paths: ['tools/ldq-remote/**', '.github/workflows/macos-update-ci.yml']
+    branches: ['main']
+    paths: ['tools/beyondbridge/**', '.github/workflows/macos-update-ci.yml']
   workflow_dispatch:
 permissions:
   contents: read
@@ -16,10 +16,10 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
         with:
-          go-version-file: tools/ldq-remote/go.mod
-          cache-dependency-path: tools/ldq-remote/go.sum
+          go-version-file: tools/beyondbridge/go.mod
+          cache-dependency-path: tools/beyondbridge/go.sum
       - name: Verify macOS 26 root worker, acknowledgement, cleanup and script syntax
-        working-directory: tools/ldq-remote
+        working-directory: tools/beyondbridge
         env:
           CGO_ENABLED: '1'
         run: go test -count=1 -v -run 'TestUpdateHandoff|TestMacOSRootUpdateWorkerLaunchAndCleanup|TestInstalledMacUpdatePrefersOfficialPKG|TestDarwinSelfUpdatePlanAndScriptGeneration|TestDarwinGeneratedUpdateScriptsParse' .

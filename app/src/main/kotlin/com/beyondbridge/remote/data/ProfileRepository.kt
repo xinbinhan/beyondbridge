@@ -1,0 +1,1032 @@
+package com.beyondbridge.remote.data
+
+import android.content.Context
+import com.beyondbridge.remote.model.CodecMode
+import com.beyondbridge.remote.model.ConnectionProfile
+import com.beyondbridge.remote.model.DeviceDisplayResolver
+import com.beyondbridge.remote.model.PortForwardDirection
+import com.beyondbridge.remote.model.PortForwardRule
+import com.beyondbridge.remote.model.normalizePortForwardRules
+import com.beyondbridge.remote.model.RelayPoolEntry
+import com.beyondbridge.remote.model.RelayPoolState
+import com.beyondbridge.remote.model.RelayServerEntry
+import com.beyondbridge.remote.model.SessionProtocol
+import com.beyondbridge.remote.model.TouchInputMode
+import com.beyondbridge.remote.model.TransportMode
+import com.beyondbridge.remote.model.backfillRelayNamesIntoProfiles
+import com.beyondbridge.remote.model.bootstrapRelayPoolFromProfiles
+import com.beyondbridge.remote.model.canonicalRelayPoolKey
+import com.beyondbridge.remote.model.filterValidRelayPoolIds
+import com.beyondbridge.remote.model.normalizeHostOs
+import com.beyondbridge.remote.model.normalizeRelayPoolEntries
+import com.beyondbridge.remote.model.normalizeRelayServerEntries
+import com.beyondbridge.remote.model.propagateRelayPoolToProfiles
+import com.beyondbridge.remote.model.syncPairedRelaysIntoPool
+import com.beyondbridge.remote.tunnel.HostProbeStatus
+import com.beyondbridge.remote.tunnel.PairHostResult
+import com.beyondbridge.remote.tunnel.TunnelClientManager
+import com.beyondbridge.remote.ui.home.filterCachedExternalControllers
+import com.beyondbridge.remote.update.DEFAULT_FREE_P2P_NODES_URL
+import com.beyondbridge.remote.update.FreeP2PSyncOutcome
+import com.beyondbridge.remote.update.fetchFreeP2PNodesManifest
+import com.beyondbridge.remote.update.mergeFreeP2PNodes
+import java.io.File
+import java.security.MessageDigest
+import java.util.Base64
+import org.json.JSONArray
+import org.json.JSONObject
+
+/**
+ * Persists RDP connection profiles locally as JSON inside app-private storage.
+ */
+class ProfileRepository(
+  context: Context,
+  private val secretCipher: ProfileSecretCipher = ProfileSecretCipher.androidDefault(),
+) {
+  private val appContext = context.applicationContext
+  private val storageFile = File(appContext.filesDir, "profiles.json")
+  private val relayPoolFile = File(appContext.filesDir, "relay_pool.json")
+  private val hostStatusCacheFile = File(appContext.filesDir, "host_statuses_cache.json")
+  private val clientIdentityFile = File(appContext.filesDir, "beyondbridge-tunnel/client_identity.json")
+  private val uiPrefs = appContext.getSharedPreferences("beyondbridge_ui_prefs", Context.MODE_PRIVATE)
+  private val deviceNativeSize: Pair<Int, Int> by lazy {
+    DeviceDisplayResolver.detectLandscapeResolution(appContext)
+  }
+
+  private fun decodeRelayServers(
+    rawArray: JSONArray?,
+    trackPlaintext: () -> Unit,
+  ): List<RelayServerEntry> {
+    if (rawArray == null || rawArray.length() == 0) return emptyList()
+    val parsed = mutableListOf<RelayServerEntry>()
+    for (i in 0 until rawArray.length()) {
+      val item = rawArray.optJSONObject(i) ?: continue
+      val addr = item.optString("addr", "").trim()
+      if (addr.isEmpty()) continue
+      val token = decodeStoredSecret(item.optString("token", ""), trackPlaintext)
+      val name = item.optString("name", "").trim()
+      parsed.add(RelayServerEntry(addr = addr, token = token, name = name))
+    }
+    return normalizeRelayServerEntries(parsed)
+  }
+
+  private fun encodeRelayServers(entries: List<RelayServerEntry>): JSONArray {
+    val arr = JSONArray()
+    for (entry in normalizeRelayServerEntries(entries)) {
+      val item = JSONObject()
+      item.put("addr", entry.addr)
+      item.put("token", secretCipher.encrypt(entry.token))
+      if (entry.name.isNotBlank()) {
+        item.put("name", entry.name)
+      }
+      arr.put(item)
+    }
+    return arr
+  }
+
+  private fun decodePortForwards(rawArray: JSONArray?): List<PortForwardRule> {
+    if (rawArray == null || rawArray.length() == 0) return emptyList()
+    val parsed = mutableListOf<PortForwardRule>()
+    for (i in 0 until rawArray.length()) {
+      val item = rawArray.optJSONObject(i) ?: continue
+      val lp = item.optInt("localPort", 0)
+      val rp = item.optInt("remotePort", 0)
+      if (lp <= 0 && rp <= 0) continue
+      parsed.add(
+        PortForwardRule(
+          id = item.optString("id", ""),
+          name = item.optString("name", ""),
+          direction = PortForwardDirection.fromWire(item.optString("direction", "forward")),
+          enabled = item.optBoolean("enabled", true),
+          localPort = lp,
+          remotePort = rp,
+          remoteHost = item.optString("remoteHost", "127.0.0.1"),
+          localHost = item.optString("localHost", "127.0.0.1"),
+        )
+      )
+    }
+    return normalizePortForwardRules(parsed)
+  }
+
+  private fun encodePortForwards(rules: List<PortForwardRule>): JSONArray {
+    val arr = JSONArray()
+    for (r in normalizePortForwardRules(rules)) {
+      arr.put(
+        JSONObject().apply {
+          put("id", r.id)
+          if (r.name.isNotBlank()) put("name", r.name)
+          put("direction", r.direction.wireName)
+          put("enabled", r.enabled)
+          put("localPort", r.localPort)
+          put("remotePort", r.remotePort)
+          put("remoteHost", r.remoteHost)
+          put("localHost", r.localHost)
+        }
+      )
+    }
+    return arr
+  }
+
+  private fun decodeStoredSecret(rawValue: String, trackPlaintext: () -> Unit): String {
+    if (rawValue.isEmpty()) return ""
+    val res = runCatching { secretCipher.decrypt(rawValue) }.getOrNull() ?: return ""
+    if (res.wasPlaintext && res.plaintext.isNotEmpty()) {
+      trackPlaintext()
+    }
+    return res.plaintext
+  }
+
+  fun loadProfiles(): List<ConnectionProfile> = synchronized(profileIoLock) {
+    if (!storageFile.exists()) {
+      saveProfiles(emptyList())
+      uiPrefs.edit()
+        .putBoolean(KEY_MIGRATED_LEGACY_RES, true)
+        .putBoolean(KEY_MIGRATED_UNIFIED_SCALE, true)
+        .putBoolean(KEY_MIGRATED_AUTO_AGGRESSIVE_PUNCH, true)
+        .apply()
+      return emptyList()
+    }
+
+    val (nativeW, nativeH) = deviceNativeSize
+    var needsSave = false
+    var result = runCatching {
+      val array = JSONArray(storageFile.readText())
+      buildList {
+        for (i in 0 until array.length()) {
+          val obj = array.getJSONObject(i)
+          val codecName = obj.optString("codecMode", CodecMode.AVC420.name)
+          val codecMode = runCatching { CodecMode.valueOf(codecName) }.getOrDefault(CodecMode.AVC420)
+          val transportName = obj.optString("transportMode", TransportMode.P2P_FIRST.name)
+          val transportMode =
+            runCatching { TransportMode.valueOf(transportName) }.getOrDefault(TransportMode.P2P_FIRST)
+          val protocolName = obj.optString("sessionProtocol", SessionProtocol.RDP.name)
+          val sessionProtocol =
+            runCatching { SessionProtocol.valueOf(protocolName) }.getOrDefault(SessionProtocol.RDP)
+          val hostOs = normalizeHostOs(obj.optString("hostOs"))
+          val isMacOs = hostOs == "darwin"
+          val effectiveProtocol = if (isMacOs) SessionProtocol.DIRECT_STREAM else sessionProtocol
+          if (isMacOs && sessionProtocol != SessionProtocol.DIRECT_STREAM) {
+            needsSave = true
+          }
+          val touchModeName = obj.optString("touchInputMode", TouchInputMode.FULLSCREEN_TOUCHPAD.name)
+          val touchInputMode =
+            runCatching { TouchInputMode.valueOf(touchModeName) }.getOrDefault(TouchInputMode.FULLSCREEN_TOUCHPAD)
+          val rawHost = obj.optString("host")
+          val tunnelPort = obj.optInt("tunnelPort", 34880).coerceIn(1, 65535)
+          val tunnelServer = obj.optString("tunnelServer", "").ifBlank { rawHost }
+          val effectiveTransport = if (
+            effectiveProtocol == SessionProtocol.DIRECT_STREAM &&
+            transportMode == TransportMode.DIRECT_TCP
+          ) {
+            TransportMode.P2P_FIRST
+          } else {
+            transportMode
+          }
+          val host = if (
+            effectiveTransport != TransportMode.DIRECT_TCP &&
+            ConnectionProfile.isDirectTargetMirroringTunnelServer(rawHost, tunnelServer, tunnelPort)
+          ) {
+            ""
+          } else {
+            rawHost
+          }
+          val rawPassword = decodeStoredSecret(obj.optString("password")) { needsSave = true }
+          val storedUnlock = if (obj.has("unlockPassword")) {
+            decodeStoredSecret(obj.optString("unlockPassword", "")) { needsSave = true }
+          } else {
+            ""
+          }
+          val unlockPassword = resolveLoadedUnlockPassword(
+            hasUnlockKey = obj.has("unlockPassword"),
+            rawUnlockPassword = storedUnlock,
+            rawPassword = rawPassword,
+            sessionProtocol = sessionProtocol,
+          )
+          val tunnelToken = decodeStoredSecret(obj.optString("tunnelToken", "")) { needsSave = true }
+          val tunnelServerToken = decodeStoredSecret(obj.optString("tunnelServerToken", "")) { needsSave = true }
+          val relayServers = decodeRelayServers(obj.optJSONArray("relayServers")) { needsSave = true }
+          val relayPoolIds = decodeStringArray(obj.optJSONArray("relayPoolIds"))
+          val resolvedTunnelServer = if (tunnelServer.isBlank() && relayServers.isNotEmpty()) {
+            relayServers.joinToString(",") { it.addr }
+          } else {
+            tunnelServer
+          }
+          add(
+            ConnectionProfile(
+              id = obj.optString("id"),
+              name = obj.optString("name"),
+              host = host,
+              port = obj.optInt("port", 3389),
+              username = obj.optString("username"),
+              password = rawPassword,
+              unlockPassword = unlockPassword,
+              domain = obj.optString("domain"),
+              hostOs = hostOs,
+              sessionProtocol = effectiveProtocol,
+              width = obj.optInt("width", nativeW),
+              height = obj.optInt("height", nativeH),
+              streamFps = obj.optInt("streamFps", 60).coerceIn(15, 120),
+              scalePercent = obj.optInt("scalePercent", 100).let {
+                if (it <= 0) 100 else it.coerceIn(100, 500)
+              },
+              streamScalePercent = obj.optInt("streamScalePercent", 0).let {
+                if (it <= 0) 0 else it.coerceIn(100, 500)
+              },
+              codecMode = codecMode,
+              targetBitrateMbps = obj.optInt("targetBitrateMbps", 0).coerceIn(0, 100),
+              transportMode = effectiveTransport,
+              autoSwitchRelay = obj.optBoolean("autoSwitchRelay", true),
+              aggressivePunch = obj.optBoolean("aggressivePunch", true),
+              tunnelServer = resolvedTunnelServer,
+              tunnelPort = tunnelPort,
+              tunnelRoom = obj.optString("tunnelRoom", "win-pc").ifBlank { "win-pc" },
+              tunnelToken = tunnelToken,
+              tunnelServerToken = tunnelServerToken,
+              relayServers = relayServers,
+              relayPoolIds = relayPoolIds,
+              peerCertFingerprint = obj.optString("peerCertFingerprint", ""),
+              directCertFingerprint = obj.optString("directCertFingerprint", ""),
+              wallpaperHash = obj.optString("wallpaperHash", ""),
+              usePointerCapture = obj.optBoolean("usePointerCapture", true),
+              interceptSystemKeys = obj.optBoolean("interceptSystemKeys", true),
+              redirectAudio = obj.optBoolean("redirectAudio", false),
+              blockHostInput = obj.optBoolean("blockHostInput", false),
+              useVirtualDisplay = obj.optBoolean("useVirtualDisplay", true),
+              privacyScreen = obj.optBoolean("privacyScreen", !isMacOs),
+              autoUnlockWindows = obj.optBoolean("autoUnlockWindows", false),
+              lockOnDisconnect = obj.optBoolean("lockOnDisconnect", false),
+              touchInputMode = touchInputMode,
+              showTouchpadMouseButtons = obj.optBoolean("showTouchpadMouseButtons", false),
+              naturalScroll = obj.optBoolean("naturalScroll", true),
+              mouseSensitivity = obj.optDouble("mouseSensitivity", 1.0).toFloat(),
+              portForwards = decodePortForwards(obj.optJSONArray("portForwards")),
+            )
+          )
+        }
+      }
+    }.getOrDefault(emptyList())
+
+    if (!uiPrefs.getBoolean(KEY_MIGRATED_LEGACY_RES, false)) {
+      uiPrefs.edit().putBoolean(KEY_MIGRATED_LEGACY_RES, true).apply()
+      if ((nativeW to nativeH) != (LEGACY_HARDCODED_WIDTH to LEGACY_HARDCODED_HEIGHT) &&
+        result.any { it.width == LEGACY_HARDCODED_WIDTH && it.height == LEGACY_HARDCODED_HEIGHT }
+      ) {
+        result = result.map { p ->
+          if (p.width == LEGACY_HARDCODED_WIDTH && p.height == LEGACY_HARDCODED_HEIGHT) {
+            p.copy(width = nativeW, height = nativeH)
+          } else {
+            p
+          }
+        }
+        needsSave = true
+      }
+    }
+    if (!uiPrefs.getBoolean(KEY_MIGRATED_UNIFIED_SCALE, false)) {
+      uiPrefs.edit().putBoolean(KEY_MIGRATED_UNIFIED_SCALE, true).apply()
+      val migratedScale = migrateLegacyUnifiedScale(result)
+      if (migratedScale != result) {
+        result = migratedScale
+        needsSave = true
+      }
+    }
+    if (!uiPrefs.getBoolean(KEY_MIGRATED_AUTO_AGGRESSIVE_PUNCH, false)) {
+      uiPrefs.edit().putBoolean(KEY_MIGRATED_AUTO_AGGRESSIVE_PUNCH, true).apply()
+      val migratedPunch = result.map { p ->
+        if (!p.aggressivePunch) p.copy(aggressivePunch = true) else p
+      }
+      if (migratedPunch != result) {
+        result = migratedPunch
+        needsSave = true
+      }
+    }
+    if (needsSave) {
+      saveProfiles(result)
+    }
+    return result
+  }
+
+  fun saveProfiles(profiles: List<ConnectionProfile>) = synchronized(profileIoLock) {
+    val array = JSONArray()
+    profiles.forEach { profile ->
+      array.put(
+        JSONObject().apply {
+          put("id", profile.id)
+          put("name", profile.name)
+          put("host", profile.host)
+          put("port", profile.port)
+          put("username", profile.username)
+          put("password", secretCipher.encrypt(profile.password))
+          put("unlockPassword", secretCipher.encrypt(profile.unlockPassword))
+          put("domain", profile.domain)
+          put("hostOs", profile.hostOs)
+          put("sessionProtocol", profile.sessionProtocol.name)
+          put("width", profile.width)
+          put("height", profile.height)
+          put("streamFps", profile.streamFps)
+          put("scalePercent", profile.scalePercent)
+          put("streamScalePercent", profile.streamScalePercent)
+          put("codecMode", profile.codecMode.name)
+          put("targetBitrateMbps", profile.targetBitrateMbps)
+          put("transportMode", profile.transportMode.name)
+          put("autoSwitchRelay", profile.autoSwitchRelay)
+          put("aggressivePunch", profile.aggressivePunch)
+          put("tunnelServer", profile.tunnelServer)
+          put("tunnelPort", profile.tunnelPort)
+          put("tunnelRoom", profile.tunnelRoom)
+          put("tunnelToken", secretCipher.encrypt(profile.tunnelToken))
+          put("tunnelServerToken", secretCipher.encrypt(profile.tunnelServerToken))
+          if (profile.relayServers.isNotEmpty()) {
+            put("relayServers", encodeRelayServers(profile.relayServers))
+          }
+          if (profile.relayPoolIds.isNotEmpty()) {
+            put("relayPoolIds", JSONArray(profile.relayPoolIds))
+          }
+          put("peerCertFingerprint", profile.peerCertFingerprint)
+          put("directCertFingerprint", profile.directCertFingerprint)
+          put("wallpaperHash", profile.wallpaperHash)
+          put("usePointerCapture", profile.usePointerCapture)
+          put("interceptSystemKeys", profile.interceptSystemKeys)
+          put("redirectAudio", profile.redirectAudio)
+          put("blockHostInput", profile.blockHostInput)
+          put("useVirtualDisplay", profile.useVirtualDisplay)
+          put("privacyScreen", profile.privacyScreen)
+          put("autoUnlockWindows", profile.autoUnlockWindows)
+          put("lockOnDisconnect", profile.lockOnDisconnect)
+          put("touchInputMode", profile.touchInputMode.name)
+          put("showTouchpadMouseButtons", profile.showTouchpadMouseButtons)
+          put("naturalScroll", profile.naturalScroll)
+          put("mouseSensitivity", profile.mouseSensitivity.toDouble())
+          if (profile.portForwards.isNotEmpty()) {
+            put("portForwards", encodePortForwards(profile.portForwards))
+          }
+        }
+      )
+    }
+    val jsonText = array.toString(2)
+    storageFile.parentFile?.mkdirs()
+    val tmp = File(storageFile.parentFile, "${storageFile.name}.tmp")
+    runCatching {
+      tmp.writeText(jsonText)
+      if (!tmp.renameTo(storageFile)) {
+        storageFile.writeText(jsonText)
+        tmp.delete()
+      }
+    }.onFailure {
+      storageFile.writeText(jsonText)
+    }
+  }
+
+  fun upsertProfile(profile: ConnectionProfile) = synchronized(profileIoLock) {
+    val current = loadProfiles()
+    val exists = current.any { it.id == profile.id }
+    val updated = if (exists) {
+      current.map { if (it.id == profile.id) profile else it }
+    } else {
+      current + profile
+    }
+    saveProfiles(updated)
+  }
+
+  private fun decodeStringArray(rawArray: JSONArray?): List<String> {
+    if (rawArray == null || rawArray.length() == 0) return emptyList()
+    val out = mutableListOf<String>()
+    for (i in 0 until rawArray.length()) {
+      val s = rawArray.optString(i, "").trim()
+      if (s.isNotEmpty()) out.add(s)
+    }
+    return out.distinct()
+  }
+
+  private fun readRelayPoolStateRawLocked(): Pair<RelayPoolState, Boolean> {
+    if (!relayPoolFile.exists()) return RelayPoolState() to false
+    var needsSave = false
+    val parsed = runCatching {
+      val obj = JSONObject(relayPoolFile.readText())
+      val arr = obj.optJSONArray("entries")
+      val list = mutableListOf<RelayPoolEntry>()
+      if (arr != null) {
+        for (i in 0 until arr.length()) {
+          val item = arr.optJSONObject(i) ?: continue
+          val addr = item.optString("addr", "").trim()
+          if (addr.isEmpty()) continue
+          val tok = decodeStoredSecret(item.optString("token", "")) { needsSave = true }
+          list.add(
+            RelayPoolEntry(
+              id = item.optString("id", "").trim(),
+              name = item.optString("name", "").trim(),
+              addr = addr,
+              token = tok,
+              presetKey = item.optString("presetKey", "").trim(),
+              p2pOnly = item.optBoolean("p2pOnly", false),
+            )
+          )
+        }
+      }
+      val normEntries = normalizeRelayPoolEntries(list)
+      val defaultIds = filterValidRelayPoolIds(decodeStringArray(obj.optJSONArray("defaultPairIds")), normEntries)
+      val bootstrapped = obj.optBoolean("bootstrappedFromV1", false)
+      RelayPoolState(entries = normEntries, defaultPairIds = defaultIds, bootstrappedFromV1 = bootstrapped)
+    }.getOrDefault(RelayPoolState())
+    return parsed to needsSave
+  }
+
+  private fun writeRelayPoolStateLocked(state: RelayPoolState) {
+    val normEntries = normalizeRelayPoolEntries(state.entries)
+    val defaultIds = filterValidRelayPoolIds(state.defaultPairIds, normEntries)
+    val root = JSONObject().apply {
+      put("bootstrappedFromV1", state.bootstrappedFromV1)
+      put("defaultPairIds", JSONArray(defaultIds))
+      val arr = JSONArray()
+      normEntries.forEach { e ->
+        arr.put(
+          JSONObject().apply {
+            put("id", e.id)
+            put("name", e.name)
+            put("addr", e.addr)
+            put("token", secretCipher.encrypt(e.token))
+            if (e.presetKey.isNotBlank()) {
+              put("presetKey", e.presetKey)
+            }
+            if (e.p2pOnly) {
+              put("p2pOnly", true)
+            }
+          }
+        )
+      }
+      put("entries", arr)
+    }
+    val jsonText = root.toString(2)
+    relayPoolFile.parentFile?.mkdirs()
+    val tmp = File(relayPoolFile.parentFile, "${relayPoolFile.name}.tmp")
+    runCatching {
+      tmp.writeText(jsonText)
+      if (!tmp.renameTo(relayPoolFile)) {
+        relayPoolFile.writeText(jsonText)
+        tmp.delete()
+      }
+    }.onFailure {
+      relayPoolFile.writeText(jsonText)
+    }
+  }
+
+  private fun loadRelayPoolStateLocked(): RelayPoolState {
+    val (rawState, needsResave) = readRelayPoolStateRawLocked()
+    if (rawState.bootstrappedFromV1) {
+      if (needsResave) writeRelayPoolStateLocked(rawState)
+      if (storageFile.exists() && rawState.entries.isNotEmpty()) {
+        val profiles = loadProfiles()
+        val backfilled = backfillRelayNamesIntoProfiles(rawState.entries, profiles)
+        if (backfilled != profiles) {
+          saveProfiles(backfilled)
+        }
+      }
+      return rawState
+    }
+    val profiles = loadProfiles()
+    val (bootstrappedPool, updatedProfiles) = bootstrapRelayPoolFromProfiles(rawState, profiles)
+    writeRelayPoolStateLocked(bootstrappedPool)
+    if (updatedProfiles != profiles) {
+      saveProfiles(updatedProfiles)
+    }
+    return bootstrappedPool
+  }
+
+  fun loadRelayPoolState(): RelayPoolState = synchronized(profileIoLock) {
+    loadRelayPoolStateLocked()
+  }
+
+  fun saveRelayPoolEntry(entry: RelayPoolEntry): Pair<RelayPoolState, List<ConnectionProfile>> = synchronized(profileIoLock) {
+    val cleanName = entry.name.trim()
+    val cleanAddr = entry.addr.trim()
+    require(cleanName.isNotEmpty()) { "请填写中转服务器名称标签" }
+    require(cleanAddr.isNotEmpty()) { "请填写中转服务器地址" }
+    val addrKey = canonicalRelayPoolKey(cleanAddr)
+    require(addrKey.isNotEmpty()) { "中转服务器地址格式无效" }
+
+    val curState = loadRelayPoolStateLocked()
+    val dup = curState.entries.firstOrNull {
+      it.id != entry.id && canonicalRelayPoolKey(it.addr) == addrKey
+    }
+    require(dup == null) { "中转地址 ${cleanAddr} 已存在（名称：${dup?.name}）" }
+
+    val existing = curState.entries.firstOrNull { it.id == entry.id.trim() }
+    val cleanEntry = entry.copy(
+      id = entry.id.trim().ifBlank { java.util.UUID.randomUUID().toString() },
+      name = cleanName,
+      addr = cleanAddr,
+      token = entry.token.trim(),
+      presetKey = entry.presetKey.trim().ifBlank { existing?.presetKey.orEmpty() },
+      p2pOnly = entry.p2pOnly || (existing?.p2pOnly == true),
+    )
+    val exists = existing != null
+    val nextEntries = if (exists) {
+      curState.entries.map { if (it.id == cleanEntry.id) cleanEntry else it }
+    } else {
+      curState.entries + cleanEntry
+    }
+    val nextDefaultIds = if (!exists && curState.entries.isEmpty()) {
+      listOf(cleanEntry.id)
+    } else {
+      filterValidRelayPoolIds(curState.defaultPairIds, nextEntries)
+    }
+    val nextState = RelayPoolState(
+      entries = normalizeRelayPoolEntries(nextEntries),
+      defaultPairIds = nextDefaultIds,
+      bootstrappedFromV1 = true,
+    )
+    writeRelayPoolStateLocked(nextState)
+
+    val profiles = loadProfiles()
+    val propagated = propagateRelayPoolToProfiles(nextState.entries, profiles)
+    if (propagated != profiles) {
+      saveProfiles(propagated)
+    }
+    nextState to propagated
+  }
+
+  fun deleteRelayPoolEntry(id: String): Pair<RelayPoolState, List<ConnectionProfile>> = synchronized(profileIoLock) {
+    val curState = loadRelayPoolStateLocked()
+    val nextEntries = curState.entries.filterNot { it.id == id }
+    val nextState = RelayPoolState(
+      entries = nextEntries,
+      defaultPairIds = filterValidRelayPoolIds(curState.defaultPairIds, nextEntries),
+      bootstrappedFromV1 = true,
+    )
+    writeRelayPoolStateLocked(nextState)
+
+    val profiles = loadProfiles()
+    val propagated = propagateRelayPoolToProfiles(nextState.entries, profiles)
+    if (propagated != profiles) {
+      saveProfiles(propagated)
+    }
+    nextState to propagated
+  }
+
+  suspend fun syncFreeP2PNodes(
+    mirrorPrefix: String = "",
+    manifestUrl: String = DEFAULT_FREE_P2P_NODES_URL,
+  ): Result<FreeP2PSyncOutcome> = runCatching {
+    val manifest = fetchFreeP2PNodesManifest(
+      manifestUrl = manifestUrl,
+      mirrorPrefix = mirrorPrefix,
+    ).getOrThrow()
+
+    synchronized(profileIoLock) {
+      val curState = loadRelayPoolStateLocked()
+      val curProfiles = loadProfiles()
+      val outcome = mergeFreeP2PNodes(
+        currentState = curState,
+        currentProfiles = curProfiles,
+        manifest = manifest,
+      )
+      writeRelayPoolStateLocked(outcome.poolState)
+      if (outcome.profilesChanged) {
+        saveProfiles(outcome.profiles)
+      }
+      outcome
+    }
+  }
+
+  fun saveDefaultPairRelayIds(ids: List<String>): RelayPoolState = synchronized(profileIoLock) {
+    val curState = loadRelayPoolStateLocked()
+    val nextState = curState.copy(
+      defaultPairIds = filterValidRelayPoolIds(ids, curState.entries),
+      bootstrappedFromV1 = true,
+    )
+    writeRelayPoolStateLocked(nextState)
+    nextState
+  }
+
+  fun upsertPairedProfile(paired: PairHostResult): List<ConnectionProfile> = synchronized(profileIoLock) {
+    val mergedList = mergePairedProfile(loadProfiles(), paired, nativeResolution = deviceNativeSize)
+    val hostFp = paired.hostFingerprint.trim().uppercase()
+    val matchedIdx = mergedList.indexOfFirst {
+      hostFp.isNotBlank() && it.peerCertFingerprint.trim().equals(hostFp, ignoreCase = true)
+    }.takeIf { it >= 0 } ?: mergedList.lastIndex
+
+    var finalList = mergedList
+    if (matchedIdx >= 0) {
+      val target = mergedList[matchedIdx]
+      val poolState = loadRelayPoolStateLocked()
+      val (nextPoolState, matchedPoolIds) = syncPairedRelaysIntoPool(
+        existingPool = poolState,
+        pairedEntries = target.resolvedRelayServers(),
+        sourceHostName = target.name,
+      )
+      if (nextPoolState != poolState) {
+        writeRelayPoolStateLocked(nextPoolState)
+      }
+      if (matchedPoolIds.isNotEmpty()) {
+        val updatedTarget = target.copy(relayPoolIds = matchedPoolIds)
+        finalList = mergedList.mapIndexed { idx, p -> if (idx == matchedIdx) updatedTarget else p }
+      }
+    }
+    saveProfiles(finalList)
+    if (paired.wallpaperBase64.isNotBlank() && matchedIdx >= 0) {
+      val matched = finalList[matchedIdx]
+      saveWallpaperBase64(matched.id, paired.wallpaperHash, paired.wallpaperBase64)
+    }
+    finalList
+  }
+
+  fun wallpaperDir(): File = File(appContext.filesDir, "wallpapers").apply { mkdirs() }
+
+  fun wallpaperFile(profileId: String): File {
+    val cleanId = profileId.trim().filter { it.isLetterOrDigit() || it == '-' || it == '_' }
+      .ifBlank { "default" }
+    return File(wallpaperDir(), "$cleanId.jpg")
+  }
+
+  fun loadWallpaperBytes(profileId: String): ByteArray? = synchronized(profileIoLock) {
+    // Prefer new high-resolution session snapshots. A legacy 320px snapshot must
+    // not hide a sharper host wallpaper while waiting for the next connection.
+    listOf(wallpaperFile("$profileId-session-hd"), wallpaperFile(profileId), wallpaperFile("$profileId-session"))
+      .firstNotNullOfOrNull { f ->
+        if (f.isFile && f.length() > 0L) runCatching { f.readBytes() }.getOrNull() else null
+      }
+  }
+
+  fun saveWallpaperBase64(profileId: String, hash: String, base64Data: String): Boolean {
+    if (profileId.isBlank() || base64Data.isBlank()) return false
+    val raw = runCatching { Base64.getDecoder().decode(base64Data.trim()) }.getOrNull() ?: return false
+    return saveWallpaperBytes(profileId, hash, raw)
+  }
+
+  fun saveWallpaperBytes(profileId: String, hash: String, jpegBytes: ByteArray): Boolean = synchronized(profileIoLock) {
+    if (profileId.isBlank() || jpegBytes.isEmpty()) return@synchronized false
+    val dest = wallpaperFile(profileId)
+    val tmp = File(dest.parentFile, "${dest.name}.tmp")
+    val ok = runCatching {
+      dest.parentFile?.mkdirs()
+      tmp.writeBytes(jpegBytes)
+      if (!tmp.renameTo(dest)) {
+        dest.writeBytes(jpegBytes)
+        tmp.delete()
+      }
+      true
+    }.getOrDefault(false)
+    if (ok && hash.isNotBlank()) {
+      val current = loadProfiles()
+      val next = current.map { p ->
+        if (p.id == profileId && p.wallpaperHash != hash) p.copy(wallpaperHash = hash) else p
+      }
+      if (next != current) {
+        saveProfiles(next)
+      }
+    }
+    ok
+  }
+
+  fun updateWallpaperHash(profileId: String, hash: String) = synchronized(profileIoLock) {
+    if (profileId.isBlank() || hash.isBlank()) return@synchronized
+    val current = loadProfiles()
+    val next = current.map { p ->
+      if (p.id == profileId && p.wallpaperHash != hash) p.copy(wallpaperHash = hash) else p
+    }
+    if (next != current) {
+      saveProfiles(next)
+    }
+  }
+
+  fun updateHostOs(profileId: String, hostOs: String) = synchronized(profileIoLock) {
+    val normOs = normalizeHostOs(hostOs)
+    if (profileId.isBlank() || normOs.isBlank()) return@synchronized
+    val isMac = normOs == "darwin"
+    val current = loadProfiles()
+    val next = current.map { p ->
+      if (p.id == profileId &&
+        (normalizeHostOs(p.hostOs) != normOs || (isMac && p.sessionProtocol != SessionProtocol.DIRECT_STREAM))
+      ) {
+        p.copy(
+          hostOs = normOs,
+          sessionProtocol = if (isMac) SessionProtocol.DIRECT_STREAM else p.sessionProtocol,
+        )
+      } else {
+        p
+      }
+    }
+    if (next != current) {
+      saveProfiles(next)
+    }
+  }
+
+  fun deleteWallpaper(profileId: String) = synchronized(profileIoLock) {
+    if (profileId.isBlank()) return@synchronized
+    runCatching { wallpaperFile(profileId).delete() }
+    runCatching { wallpaperFile("$profileId-session").delete() }
+    runCatching { wallpaperFile("$profileId-session-hd").delete() }
+    Unit
+  }
+
+  fun findById(id: String): ConnectionProfile? =
+    loadProfiles().firstOrNull { it.id == id }
+
+  fun readCachedClientFingerprint(): String = synchronized(profileIoLock) {
+    if (!clientIdentityFile.isFile) return@synchronized ""
+    runCatching {
+      val root = JSONObject(clientIdentityFile.readText())
+      fingerprintFromPemCertificate(root.optString("certPem", ""))
+    }.getOrDefault("")
+  }
+
+  fun loadCachedHostStatuses(
+    validProfileIds: Set<String>? = null,
+    localFingerprint: String = "",
+  ): Map<String, HostProbeStatus> =
+    synchronized(profileIoLock) {
+      if (!hostStatusCacheFile.exists()) return@synchronized emptyMap()
+      val resolvedFp = localFingerprint.ifBlank { readCachedClientFingerprint() }
+      val parsed = runCatching {
+        decodeCachedHostStatusesJson(hostStatusCacheFile.readText(), resolvedFp)
+      }.getOrDefault(emptyMap())
+      if (validProfileIds == null) parsed else parsed.filterKeys { it in validProfileIds }
+    }
+
+  fun saveCachedHostStatuses(
+    statuses: Map<String, HostProbeStatus>,
+    localFingerprint: String = "",
+  ) = synchronized(profileIoLock) {
+    val resolvedFp = localFingerprint.ifBlank { readCachedClientFingerprint() }
+    val jsonText = encodeCachedHostStatusesJson(statuses, resolvedFp)
+    hostStatusCacheFile.parentFile?.mkdirs()
+    val tmp = File(hostStatusCacheFile.parentFile, "${hostStatusCacheFile.name}.tmp")
+    runCatching {
+      tmp.writeText(jsonText)
+      if (!tmp.renameTo(hostStatusCacheFile)) {
+        hostStatusCacheFile.writeText(jsonText)
+        tmp.delete()
+      }
+    }.onFailure {
+      runCatching { hostStatusCacheFile.writeText(jsonText) }
+    }
+    Unit
+  }
+
+  companion object {
+    private val profileIoLock = Any()
+    private const val DEFAULT_PLACEHOLDER_ID = "default-win"
+    private const val DEFAULT_PLACEHOLDER_NAME = "主力 Windows 台式机"
+    private const val KEY_MIGRATED_LEGACY_RES = "migrated_legacy_tablet_res_v1"
+    private const val KEY_MIGRATED_UNIFIED_SCALE = "migrated_unified_scale_v1"
+    private const val KEY_MIGRATED_AUTO_AGGRESSIVE_PUNCH = "migrated_auto_aggressive_punch_v1"
+    private const val LEGACY_HARDCODED_WIDTH = 2800
+    private const val LEGACY_HARDCODED_HEIGHT = 1752
+
+    fun fingerprintFromPemCertificate(certPem: String): String {
+      val startMarker = "-----BEGIN CERTIFICATE-----"
+      val endMarker = "-----END CERTIFICATE-----"
+      val startIdx = certPem.indexOf(startMarker)
+      if (startIdx < 0) return ""
+      val bodyStart = startIdx + startMarker.length
+      val endIdx = certPem.indexOf(endMarker, bodyStart)
+      if (endIdx <= bodyStart) return ""
+      val b64 = certPem.substring(bodyStart, endIdx).filterNot { it.isWhitespace() }
+      if (b64.isEmpty()) return ""
+      val der = Base64.getDecoder().decode(b64)
+      val digest = MessageDigest.getInstance("SHA-256").digest(der)
+      return digest.joinToString("") { "%02X".format(it) }
+    }
+
+    fun encodeCachedHostStatusesJson(
+      statuses: Map<String, HostProbeStatus>,
+      localFingerprint: String = "",
+    ): String = buildString {
+      append("{\"statuses\":[")
+      var first = true
+      statuses.values.forEach { st ->
+        if (st.profileId.isBlank() || !st.probed) return@forEach
+        if (!first) append(',')
+        first = false
+        append('{')
+        append("\"profileId\":").append(TunnelClientManager.quoteJson(st.profileId)).append(',')
+        append("\"online\":").append(st.online).append(',')
+        append("\"probed\":").append(st.probed).append(',')
+        append("\"latencyMs\":").append(st.latencyMs).append(',')
+        append("\"probeRoute\":").append(TunnelClientManager.quoteJson(st.probeRoute)).append(',')
+        append("\"hostLastSeenMs\":").append(st.hostLastSeenMs).append(',')
+        append("\"hostName\":").append(TunnelClientManager.quoteJson(st.hostName)).append(',')
+        append("\"wallpaperHash\":").append(TunnelClientManager.quoteJson(st.wallpaperHash)).append(',')
+        append("\"peerFingerprint\":").append(TunnelClientManager.quoteJson(st.peerFingerprint)).append(',')
+        val cachedControllers = if (st.online) {
+          filterCachedExternalControllers(st.activeControllers, localFingerprint)
+        } else {
+          emptyList()
+        }
+        if (cachedControllers.isNotEmpty()) {
+          append("\"activeControllers\":[")
+          cachedControllers.forEachIndexed { idx, ctrl ->
+            if (idx > 0) append(',')
+            append('{')
+            append("\"sessionId\":").append(TunnelClientManager.quoteJson(ctrl.sessionId)).append(',')
+            append("\"clientFp\":").append(TunnelClientManager.quoteJson(ctrl.clientFp)).append(',')
+            append("\"deviceName\":").append(TunnelClientManager.quoteJson(ctrl.deviceName)).append(',')
+            append("\"deviceType\":").append(TunnelClientManager.quoteJson(ctrl.deviceType)).append(',')
+            append("\"hostOs\":").append(TunnelClientManager.quoteJson(ctrl.hostOs)).append(',')
+            append("\"protocol\":").append(TunnelClientManager.quoteJson(ctrl.protocol)).append(',')
+            append("\"startedAtMs\":").append(ctrl.startedAtMs)
+            append('}')
+          }
+          append("],")
+        }
+        append("\"hostOs\":").append(TunnelClientManager.quoteJson(st.hostOs)).append(',')
+        append("\"error\":").append(TunnelClientManager.quoteJson(st.error))
+        append('}')
+      }
+      append("]}")
+    }
+
+    fun decodeCachedHostStatusesJson(
+      raw: String,
+      localFingerprint: String = "",
+    ): Map<String, HostProbeStatus> {
+      if (raw.isBlank()) return emptyMap()
+      return runCatching {
+        val root = TunnelClientManager.parseJsonObject(raw)
+        val list = root["statuses"] as? List<*> ?: return@runCatching emptyMap()
+        buildMap {
+          for (item in list) {
+            val obj = item as? Map<*, *> ?: continue
+            val id = obj["profileId"]?.toString()?.trim().orEmpty()
+            if (id.isEmpty()) continue
+            val probed = obj["probed"]?.toString()?.toBooleanStrictOrNull() ?: true
+            if (!probed) continue
+            val online = obj["online"]?.toString()?.toBooleanStrictOrNull() ?: false
+            val cachedControllers = if (online) {
+              filterCachedExternalControllers(
+                TunnelClientManager.parseRemoteControllerList(obj["activeControllers"]),
+                localFingerprint,
+              )
+            } else {
+              emptyList()
+            }
+            put(
+              id,
+              HostProbeStatus(
+                profileId = id,
+                online = online,
+                probed = true,
+                latencyMs = obj["latencyMs"]?.toString()?.toLongOrNull() ?: 0L,
+                probeRoute = obj["probeRoute"]?.toString().orEmpty(),
+                hostLastSeenMs = obj["hostLastSeenMs"]?.toString()?.toLongOrNull() ?: 0L,
+                hostName = obj["hostName"]?.toString().orEmpty(),
+                wallpaperHash = obj["wallpaperHash"]?.toString().orEmpty(),
+                peerFingerprint = obj["peerFingerprint"]?.toString().orEmpty(),
+                activeControllers = cachedControllers,
+                hostOs = normalizeHostOs(obj["hostOs"]?.toString()),
+                error = obj["error"]?.toString().orEmpty(),
+              ),
+            )
+          }
+        }
+      }.getOrDefault(emptyMap())
+    }
+
+    /**
+     * Resolves the lock-screen PIN/password for DirectStream profiles while ensuring
+     * a stored RDP login password is never reused as the lock-screen unlock credential
+     * unless migrating a legacy DIRECT_STREAM-only profile created before unlockPassword existed.
+     */
+    fun resolveLoadedUnlockPassword(
+      hasUnlockKey: Boolean,
+      rawUnlockPassword: String,
+      rawPassword: String,
+      sessionProtocol: SessionProtocol,
+    ): String {
+      if (hasUnlockKey) return rawUnlockPassword
+      if (sessionProtocol == SessionProtocol.DIRECT_STREAM && rawPassword.isNotEmpty()) {
+        return rawPassword
+      }
+      return ""
+    }
+
+    /**
+     * Synchronizes legacy separate `scalePercent` / `streamScalePercent` fields into the
+     * unified scale representation once so switching protocols never causes a surprise DPI jump.
+     */
+    fun migrateLegacyUnifiedScale(profiles: List<ConnectionProfile>): List<ConnectionProfile> =
+      profiles.map { p ->
+        when {
+          p.streamScalePercent > 0 -> {
+            val s = ConnectionProfile.normalizeUnifiedScale(p.streamScalePercent)
+            p.copy(streamScalePercent = s, scalePercent = s)
+          }
+          p.sessionProtocol == SessionProtocol.DIRECT_STREAM || p.scalePercent == 140 -> {
+            p.copy(streamScalePercent = 0, scalePercent = 100)
+          }
+          p.scalePercent in 100..500 && p.scalePercent != 100 -> {
+            p.copy(streamScalePercent = p.scalePercent, scalePercent = p.scalePercent)
+          }
+          else -> p.copy(streamScalePercent = 0, scalePercent = 100)
+        }
+      }
+
+    fun mergePairedProfile(
+      existing: List<ConnectionProfile>,
+      paired: PairHostResult,
+      nativeResolution: Pair<Int, Int>? = null,
+    ): List<ConnectionProfile> {
+      val hostFp = paired.hostFingerprint.trim().uppercase()
+      val srv = TunnelClientManager.mergeServerAddrLists(
+      existing = paired.serverHost.trim(),
+      discovered = paired.serverAddrs,
+      defaultPort = paired.serverPort,
+    )
+    val pairedEntries = TunnelClientManager.mergeRelayServerEntries(
+      existing = paired.relayServers.ifEmpty {
+        srv.split(',', ';').map { it.trim() }.filter { it.isNotEmpty() }.map {
+          RelayServerEntry(addr = it, token = paired.serverToken.trim())
+        }
+      },
+      discovered = if (paired.relayServers.isEmpty()) paired.serverAddrs else emptyList(),
+      fallbackToken = paired.serverToken.trim(),
+      defaultPort = paired.serverPort,
+    )
+    val mergedSrvString = pairedEntries.joinToString(",") { it.addr }.ifBlank { srv }
+    val uniformServerToken = pairedEntries.map { it.token }.distinct().singleOrNull() ?: ""
+      val matchIdx = existing.indexOfFirst { p ->
+        hostFp.isNotBlank() && p.peerCertFingerprint.trim().equals(hostFp, ignoreCase = true)
+      }.takeIf { it >= 0 } ?: existing.indexOfFirst { p ->
+        p.peerCertFingerprint.isBlank() && (
+          p.id == DEFAULT_PLACEHOLDER_ID ||
+            (p.tunnelToken.isBlank() &&
+              p.tunnelRoom.equals(paired.room, ignoreCase = true) &&
+              p.tunnelServer.equals(srv, ignoreCase = true))
+          )
+      }
+
+      val pairedHostOs = normalizeHostOs(paired.hostOs)
+      if (matchIdx >= 0) {
+        val prev = existing[matchIdx]
+        val resolvedHostOs = pairedHostOs.ifBlank { normalizeHostOs(prev.hostOs) }
+        val isMacOs = resolvedHostOs == "darwin"
+        val defaultHostName = if (isMacOs) "Mac 主机" else "Windows 主机"
+        val keepCustomName = prev.name.isNotBlank() && prev.name != DEFAULT_PLACEHOLDER_NAME
+        val (resolvedW, resolvedH) = if (
+          nativeResolution != null &&
+          ((prev.id == DEFAULT_PLACEHOLDER_ID && prev.peerCertFingerprint.isBlank()) ||
+            (prev.width == LEGACY_HARDCODED_WIDTH &&
+              prev.height == LEGACY_HARDCODED_HEIGHT &&
+              nativeResolution != (LEGACY_HARDCODED_WIDTH to LEGACY_HARDCODED_HEIGHT)))
+        ) {
+          nativeResolution
+        } else {
+          prev.width to prev.height
+        }
+        val preservedDirectHost = prev.host.takeUnless {
+          ConnectionProfile.isDirectTargetMirroringTunnelServer(it, srv, paired.serverPort) ||
+            ConnectionProfile.isDirectTargetMirroringTunnelServer(it, prev.tunnelServer, prev.tunnelPort)
+        }.orEmpty()
+        val next = prev.copy(
+          name = if (keepCustomName) prev.name else paired.hostName.ifBlank { prev.name.ifBlank { defaultHostName } },
+          host = preservedDirectHost,
+          port = if (paired.targetPort > 0) paired.targetPort else prev.port,
+          hostOs = resolvedHostOs,
+          sessionProtocol = if (isMacOs || (prev.id == DEFAULT_PLACEHOLDER_ID && prev.peerCertFingerprint.isBlank())) {
+            SessionProtocol.DIRECT_STREAM
+          } else {
+            prev.sessionProtocol
+          },
+          width = resolvedW,
+          height = resolvedH,
+          transportMode = if (prev.transportMode == TransportMode.DIRECT_TCP) TransportMode.P2P_FIRST else prev.transportMode,
+          tunnelServer = mergedSrvString.ifBlank { prev.tunnelServer },
+          tunnelPort = paired.serverPort.coerceIn(1, 65535),
+          tunnelRoom = paired.room,
+          tunnelToken = paired.token,
+          tunnelServerToken = if (pairedEntries.isNotEmpty()) uniformServerToken else prev.tunnelServerToken,
+          relayServers = if (pairedEntries.isNotEmpty()) pairedEntries else prev.relayServers,
+          peerCertFingerprint = hostFp,
+          wallpaperHash = paired.wallpaperHash.ifBlank { prev.wallpaperHash },
+          useVirtualDisplay = prev.useVirtualDisplay,
+          privacyScreen = prev.privacyScreen,
+          autoUnlockWindows = prev.autoUnlockWindows,
+        )
+        return existing.mapIndexed { idx, p -> if (idx == matchIdx) next else p }
+      }
+
+      val isCreatedMacOs = pairedHostOs == "darwin"
+      val created = ConnectionProfile(
+        name = paired.hostName.ifBlank { if (isCreatedMacOs) "Mac 主机" else "Windows 主机" },
+        host = "",
+        port = if (paired.targetPort > 0) paired.targetPort else 3389,
+        hostOs = pairedHostOs,
+        sessionProtocol = SessionProtocol.DIRECT_STREAM,
+        width = nativeResolution?.first ?: DeviceDisplayResolver.FALLBACK_WIDTH,
+        height = nativeResolution?.second ?: DeviceDisplayResolver.FALLBACK_HEIGHT,
+        transportMode = TransportMode.P2P_FIRST,
+        tunnelServer = mergedSrvString,
+        tunnelPort = paired.serverPort.coerceIn(1, 65535),
+        tunnelRoom = paired.room,
+        tunnelToken = paired.token,
+        tunnelServerToken = uniformServerToken,
+        relayServers = pairedEntries,
+        peerCertFingerprint = hostFp,
+        wallpaperHash = paired.wallpaperHash,
+        useVirtualDisplay = true,
+        privacyScreen = !isCreatedMacOs,
+        autoUnlockWindows = false,
+      )
+      return existing + created
+    }
+  }
+}

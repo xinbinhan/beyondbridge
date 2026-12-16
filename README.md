@@ -8,7 +8,7 @@
 
 **P2P 跨平台远程桌面 · 支持串流 / RDP · 支持自建中继**
 
-[![正式版下载](https://img.shields.io/badge/Download-最新正式版-blue?style=flat-square)](https://github.com/xinbinhan/ldq-remote/releases/tag/stable-downloads)
+[![正式版下载](https://img.shields.io/badge/Download-最新正式版-blue?style=flat-square)](https://github.com/xinbinhan/beyondbridge/releases/tag/stable-downloads)
 [![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg?style=flat-square)](./LICENSE)
 [![Platforms](https://img.shields.io/badge/Platform-Windows%20%7C%20macOS%20%7C%20Android%20%7C%20Linux%20Relay-black?style=flat-square)](#最新正式版按设备下载)
 
@@ -27,16 +27,16 @@
 
 | 平台 | 推荐版本 | 下载与版本说明 |
 | --- | --- | --- |
-| Android 手机 | **v0.2.22** | [ARM64 APK](https://github.com/xinbinhan/ldq-remote/releases/download/v0.2.22/beyond-bridge-v0.2.22-android-arm64.apk) · [版本说明 / 对应源码](https://github.com/xinbinhan/ldq-remote/releases/tag/v0.2.22) |
-| Mac | **v0.2.22** | [Apple 芯片 PKG](https://github.com/xinbinhan/ldq-remote/releases/download/v0.2.22/beyond-bridge-v0.2.22-darwin-arm64.pkg) · [Intel PKG](https://github.com/xinbinhan/ldq-remote/releases/download/v0.2.22/beyond-bridge-v0.2.22-darwin-amd64.pkg) · [版本说明 / 对应源码](https://github.com/xinbinhan/ldq-remote/releases/tag/v0.2.22) |
-| Windows | **v0.2.22** | [x64 安装包](https://github.com/xinbinhan/ldq-remote/releases/download/v0.2.22/beyond-bridge-v0.2.22-windows-amd64-setup.exe) · [ARM64 安装包](https://github.com/xinbinhan/ldq-remote/releases/download/v0.2.22/beyond-bridge-v0.2.22-windows-arm64-setup.exe) · [版本说明 / 对应源码](https://github.com/xinbinhan/ldq-remote/releases/tag/v0.2.22) |
-| Linux P2P / 中继 | **v0.2.22** | [x86_64 程序](https://github.com/xinbinhan/ldq-remote/releases/download/v0.2.22/ldq-remote-relay-v0.2.22-linux-amd64) · [ARM64 程序](https://github.com/xinbinhan/ldq-remote/releases/download/v0.2.22/ldq-remote-relay-v0.2.22-linux-arm64) · [版本说明 / 对应源码](https://github.com/xinbinhan/ldq-remote/releases/tag/v0.2.22) |
+| Android 手机 | **v0.2.22** | [ARM64 APK](https://github.com/xinbinhan/beyondbridge/releases/download/v0.2.22/beyond-bridge-v0.2.22-android-arm64.apk) · [版本说明 / 对应源码](https://github.com/xinbinhan/beyondbridge/releases/tag/v0.2.22) |
+| Mac | **v0.2.22** | [Apple 芯片 PKG](https://github.com/xinbinhan/beyondbridge/releases/download/v0.2.22/beyond-bridge-v0.2.22-darwin-arm64.pkg) · [Intel PKG](https://github.com/xinbinhan/beyondbridge/releases/download/v0.2.22/beyond-bridge-v0.2.22-darwin-amd64.pkg) · [版本说明 / 对应源码](https://github.com/xinbinhan/beyondbridge/releases/tag/v0.2.22) |
+| Windows | **v0.2.22** | [x64 安装包](https://github.com/xinbinhan/beyondbridge/releases/download/v0.2.22/beyond-bridge-v0.2.22-windows-amd64-setup.exe) · [ARM64 安装包](https://github.com/xinbinhan/beyondbridge/releases/download/v0.2.22/beyond-bridge-v0.2.22-windows-arm64-setup.exe) · [版本说明 / 对应源码](https://github.com/xinbinhan/beyondbridge/releases/tag/v0.2.22) |
+| Linux P2P / 中继 | **v0.2.22** | [x86_64 程序](https://github.com/xinbinhan/beyondbridge/releases/download/v0.2.22/ldq-remote-relay-v0.2.22-linux-amd64) · [ARM64 程序](https://github.com/xinbinhan/beyondbridge/releases/download/v0.2.22/ldq-remote-relay-v0.2.22-linux-arm64) · [版本说明 / 对应源码](https://github.com/xinbinhan/beyondbridge/releases/tag/v0.2.22) |
 
-**最新稳定源码只看 [`main`](https://github.com/xinbinhan/ldq-remote/tree/main)**；安装包的精确源码请打开相应版本说明，选择该 Release 的标签。`VERSION` 是构建默认值，不代表所有平台的当前版本。
+**最新稳定源码只看 [`main`](https://github.com/xinbinhan/beyondbridge/tree/main)**；安装包的精确源码请打开相应版本说明，选择该 Release 的标签。`VERSION` 是构建默认值，不代表所有平台的当前版本。
 
-**CentOS 7.x x86_64 离线一键安装**：见[安装指南](https://github.com/xinbinhan/ldq-remote/blob/main/docs/INSTALL_RELAY_CENTOS7.md)。它与客户端独立发布，勿把普通 `install.sh` 源码当作包含程序的离线包。
+**CentOS 7.x x86_64 离线一键安装**：见[安装指南](https://github.com/xinbinhan/beyondbridge/blob/main/docs/INSTALL_RELAY_CENTOS7.md)。它与客户端独立发布，勿把普通 `install.sh` 源码当作包含程序的离线包。
 
-[统一下载入口](https://github.com/xinbinhan/ldq-remote/releases/tag/stable-downloads) · [全部历史 / 测试版本](https://github.com/xinbinhan/ldq-remote/releases) · [分支与发布约定](https://github.com/xinbinhan/ldq-remote/blob/main/docs/RELEASES.md)
+[统一下载入口](https://github.com/xinbinhan/beyondbridge/releases/tag/stable-downloads) · [全部历史 / 测试版本](https://github.com/xinbinhan/beyondbridge/releases) · [分支与发布约定](https://github.com/xinbinhan/beyondbridge/blob/main/docs/RELEASES.md)
 <!-- END RELEASE CATALOG -->
 
 ### 快速上手
@@ -101,12 +101,12 @@ flowchart LR
   end
 
   subgraph Net["中转服务端（UDP 双栈 + QUIC）"]
-    Relay["Linux 中继与打洞服务\n(ldq-remote-relay)"]
+    Relay["Linux 中继与打洞服务\n(beyondbridge-relay)"]
   end
 
   subgraph Host["Windows/macOS 被控端"]
-    Svc["ldq-remote-service\n(后台常驻服务)"]
-    Streamer["ldq-remote-streamer\n(Windows/macOS 串流捕获)"]
+    Svc["beyondbridge-service\n(后台常驻服务)"]
+    Streamer["beyondbridge-streamer\n(Windows/macOS 串流捕获)"]
     RDP["Windows RDP"]
   end
 
@@ -133,18 +133,18 @@ flowchart LR
 │   ├── ci/                           # 发布清单生成、macOS 打包签名脚本与测试
 │   ├── deploy/                       # Linux 中转服务一键部署脚本
 │   ├── installer/                    # Windows Inno Setup 6 安装包脚本
-│   ├── ldq-remote/                   # Windows / macOS Wails 桌面控制台与前后端资源
-│   ├── ldq-remote-service/           # Go 核心隧道、打洞、中继、配对、副屏与 Android JNI
-│   ├── ldq-remote-streamer/          # Windows C++ 串流捕获、编码、音频与输入注入服务端
-│   ├── ldq-remote-streamer-macos/    # macOS Swift/ObjC 原生串流支持
+│   ├── beyondbridge/                   # Windows / macOS Wails 桌面控制台与前后端资源
+│   ├── beyondbridge-service/           # Go 核心隧道、打洞、中继、配对、副屏与 Android JNI
+│   ├── beyondbridge-streamer/          # Windows C++ 串流捕获、编码、音频与输入注入服务端
+│   ├── beyondbridge-streamer-macos/    # macOS Swift/ObjC 原生串流支持
 │   │   ├── Sources/
-│   │   │   ├── CLdqMacVDD/           # macOS 虚拟显示器 Objective-C 桥接层
-│   │   │   ├── LdqStreamerCore/      # macOS 串流协议、键位映射与核心逻辑库
-│   │   │   ├── ldq-remote-streamer/  # macOS 原生被控串流服务端
-│   │   │   └── ldq-remote-viewer/    # macOS 原生直连远控窗口
+│   │   │   ├── CBeyondBridgeMacVDD/           # macOS 虚拟显示器 Objective-C 桥接层
+│   │   │   ├── BeyondBridgeStreamerCore/      # macOS 串流协议、键位映射与核心逻辑库
+│   │   │   ├── beyondbridge-streamer/  # macOS 原生被控串流服务端
+│   │   │   └── beyondbridge-viewer/    # macOS 原生直连远控窗口
 │   │   ├── Support/                  # macOS Bundle Info.plist 与应用图标资源
-│   │   └── Tests/                    # LdqStreamerCoreTests 单元测试
-│   ├── ldq-remote-viewer/            # Windows C++ 远控窗口
+│   │   └── Tests/                    # BeyondBridgeStreamerCoreTests 单元测试
+│   ├── beyondbridge-viewer/            # Windows C++ 远控窗口
 │   └── p2p-probe/                    # 独立 P2P / NAT 类型探测工具
 ├── .github/
 │   └── workflows/
@@ -190,11 +190,11 @@ flowchart LR
 
 ### Star History
 
-<a href="https://www.star-history.com/?repos=xinbinhan%2Fldq-remote&type=date&legend=top-left">
+<a href="https://www.star-history.com/?repos=xinbinhan%2Fbeyondbridge&type=date&legend=top-left">
  <picture>
-   <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/chart?repos=xinbinhan/ldq-remote&type=date&theme=dark&legend=top-left" />
-   <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/chart?repos=xinbinhan/ldq-remote&type=date&legend=top-left" />
-   <img alt="Star History Chart" src="https://api.star-history.com/chart?repos=xinbinhan/ldq-remote&type=date&legend=top-left" />
+   <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/chart?repos=xinbinhan/beyondbridge&type=date&theme=dark&legend=top-left" />
+   <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/chart?repos=xinbinhan/beyondbridge&type=date&legend=top-left" />
+   <img alt="Star History Chart" src="https://api.star-history.com/chart?repos=xinbinhan/beyondbridge&type=date&legend=top-left" />
  </picture>
 </a>
 

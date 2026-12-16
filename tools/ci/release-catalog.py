@@ -28,10 +28,10 @@ def api(repo, path, body=None, method=None):
 
 def catalog(repo, releases):
     patterns = {
-        "android": r"beyond-bridge-v(\d+)\.(\d+)\.(\d+)-android-arm64\.apk",
-        "darwin": r"beyond-bridge-v(\d+)\.(\d+)\.(\d+)-darwin-(?:arm64|amd64)\.pkg",
-        "windows": r"beyond-bridge-v(\d+)\.(\d+)\.(\d+)-windows-(?:amd64|arm64)-setup\.exe",
-        "relay": r"ldq-remote-relay-v(\d+)\.(\d+)\.(\d+)-linux-(?:amd64|arm64)",
+        "android": r"(?:beyondbridge|beyond-bridge)-v(\d+)\.(\d+)\.(\d+)-android-arm64\.apk",
+        "darwin": r"(?:beyondbridge|beyond-bridge)-v(\d+)\.(\d+)\.(\d+)-darwin-(?:arm64|amd64)\.pkg",
+        "windows": r"(?:beyondbridge|beyond-bridge)-v(\d+)\.(\d+)\.(\d+)-windows-(?:amd64|arm64)-setup\.exe",
+        "relay": r"(?:beyondbridge-relay|ldq-remote-relay)-v(\d+)\.(\d+)\.(\d+)-linux-(?:amd64|arm64)",
     }
     chosen = {}
     for release in releases:
@@ -54,14 +54,19 @@ def catalog(repo, releases):
         assets = {a["name"]: a["browser_download_url"] for a in release["assets"]}
         ver = ".".join(map(str, version))
         if platform == "android":
-            names = [("ARM64 APK", f"beyond-bridge-v{ver}-android-arm64.apk")]
+            names = [("ARM64 APK", f"beyondbridge-v{ver}-android-arm64.apk")]
         elif platform == "darwin":
-            names = [("Apple 芯片 PKG", f"beyond-bridge-v{ver}-darwin-arm64.pkg"), ("Intel PKG", f"beyond-bridge-v{ver}-darwin-amd64.pkg")]
+            names = [("Apple 芯片 PKG", f"beyondbridge-v{ver}-darwin-arm64.pkg"), ("Intel PKG", f"beyondbridge-v{ver}-darwin-amd64.pkg")]
         elif platform == "windows":
-            names = [("x64 安装包", f"beyond-bridge-v{ver}-windows-amd64-setup.exe"), ("ARM64 安装包", f"beyond-bridge-v{ver}-windows-arm64-setup.exe")]
+            names = [("x64 安装包", f"beyondbridge-v{ver}-windows-amd64-setup.exe"), ("ARM64 安装包", f"beyondbridge-v{ver}-windows-arm64-setup.exe")]
         else:
-            names = [("x86_64 程序", f"ldq-remote-relay-v{ver}-linux-amd64"), ("ARM64 程序", f"ldq-remote-relay-v{ver}-linux-arm64")]
-        links = [f"[{label}]({assets[name]})" for label, name in names if name in assets]
+            names = [("x86_64 程序", f"beyondbridge-relay-v{ver}-linux-amd64"), ("ARM64 程序", f"beyondbridge-relay-v{ver}-linux-arm64")]
+        links = []
+        for label, name in names:
+            candidates = [name, name.replace("beyondbridge-v", "beyond-bridge-v"), name.replace("beyondbridge-relay-v", "ldq-remote-relay-v")]
+            actual = next((n for n in candidates if n in assets), None)
+            if actual:
+                links.append(f"[{label}]({assets[actual]})")
         links.append(f"[版本说明 / 对应源码]({release['html_url']})")
         rows.append(f"| {labels[platform]} | **v{ver}** | {' · '.join(links)} |")
 
@@ -78,7 +83,7 @@ def catalog(repo, releases):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--repo", default=os.environ.get("GITHUB_REPOSITORY", "xinbinhan/ldq-remote"))
+    parser.add_argument("--repo", default=os.environ.get("GITHUB_REPOSITORY", "xinbinhan/beyondbridge"))
     parser.add_argument("--publish-index", action="store_true")
     args = parser.parse_args()
     releases = []

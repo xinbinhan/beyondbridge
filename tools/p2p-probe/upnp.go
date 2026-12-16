@@ -256,7 +256,7 @@ func queryUPnPExternalIP(client *http.Client, controlURL, serviceType string) (s
 
 func addUPnPPortMapping(client *http.Client, controlURL, serviceType, internalIP string, port int, leaseDuration int) error {
 	body := fmt.Sprintf(
-		`<u:AddPortMapping xmlns:u="%s"><NewRemoteHost></NewRemoteHost><NewExternalPort>%s</NewExternalPort><NewProtocol>UDP</NewProtocol><NewInternalPort>%s</NewInternalPort><NewInternalClient>%s</NewInternalClient><NewEnabled>1</NewEnabled><NewPortMappingDescription>ldq-p2p-probe</NewPortMappingDescription><NewLeaseDuration>%d</NewLeaseDuration></u:AddPortMapping>`,
+		`<u:AddPortMapping xmlns:u="%s"><NewRemoteHost></NewRemoteHost><NewExternalPort>%s</NewExternalPort><NewProtocol>UDP</NewProtocol><NewInternalPort>%s</NewInternalPort><NewInternalClient>%s</NewInternalClient><NewEnabled>1</NewEnabled><NewPortMappingDescription>beyondbridge-p2p-probe</NewPortMappingDescription><NewLeaseDuration>%d</NewLeaseDuration></u:AddPortMapping>`,
 		serviceType, strconv.Itoa(port), strconv.Itoa(port), internalIP, leaseDuration,
 	)
 	_, err := callUPnPSoap(client, controlURL, serviceType, "AddPortMapping", body)

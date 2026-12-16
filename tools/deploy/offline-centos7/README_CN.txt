@@ -92,8 +92,8 @@ BB远控 / Beyond Bridge — CentOS 7.x 离线一键安装包
 不会删除服务账户或擅自移除防火墙规则；不再使用节点时，请按机房策略关闭端口映射。
 
 安全与验证范围
-- 原始程序来自 xinbinhan/ldq-remote 的 v0.2.12 固定发布：
-  https://github.com/xinbinhan/ldq-remote/releases/tag/v0.2.12
+- 原始程序来自 xinbinhan/beyondbridge 的 v0.2.12 固定发布：
+  https://github.com/xinbinhan/beyondbridge/releases/tag/v0.2.12
 - 原始程序 SHA-256：
   34796435e729a3f77457684ccd5d4a8b3f3367b51edf4845025e592dee78a339
 - 这是离线部署封装，不是完整的程序安全加固或“无病毒”证明。

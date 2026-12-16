@@ -5,33 +5,33 @@
 # 用法示例：
 #   sudo sh install-relay.sh
 #   sudo sh install-relay.sh --port 34880 --token "MySecretKey" --mirror https://ghfast.top/
-#   sudo sh install-relay.sh --binary ./ldq-remote-relay-v0.1.0-linux-amd64 --yes
+#   sudo sh install-relay.sh --binary ./beyondbridge-relay-v0.1.0-linux-amd64 --yes
 #   sudo sh install-relay.sh --status
 #   sudo sh install-relay.sh --uninstall
 
 set -eu
 
-REPO_SLUG="${LDQ_RELAY_REPO:-LDQONJ/ldq-remote}"
+REPO_SLUG="${BEYONDBRIDGE_RELAY_REPO:-LDQONJ/ldq-remote}"
 DEFAULT_MANIFEST_URL="https://github.com/${REPO_SLUG}/releases/download/latest-manifest/update-manifest.json"
 DEFAULT_SCRIPT_URL="https://raw.githubusercontent.com/${REPO_SLUG}/main/tools/deploy/install-relay.sh"
-DEFAULT_SERVICE_NAME="ldq-remote-relay"
+DEFAULT_SERVICE_NAME="beyondbridge-relay"
 
-INSTALL_DIR="${LDQ_RELAY_INSTALL_DIR:-/usr/local/bin}"
+INSTALL_DIR="${BEYONDBRIDGE_RELAY_INSTALL_DIR:-/usr/local/bin}"
 BIN_PATH="${INSTALL_DIR}/${DEFAULT_SERVICE_NAME}"
 ENTRY_PATH="${INSTALL_DIR}/${DEFAULT_SERVICE_NAME}-entry"
-CLI_PATH="${INSTALL_DIR}/ldq-relay"
-CLI_FALLBACK_LINK="${LDQ_RELAY_CLI_FALLBACK_LINK:-/usr/bin/ldq-relay}"
-SHARE_DIR="${LDQ_RELAY_SHARE_DIR:-/usr/local/share/${DEFAULT_SERVICE_NAME}}"
+CLI_PATH="${INSTALL_DIR}/beyondbridge-relay"
+CLI_FALLBACK_LINK="${BEYONDBRIDGE_RELAY_CLI_FALLBACK_LINK:-/usr/bin/beyondbridge-relay}"
+SHARE_DIR="${BEYONDBRIDGE_RELAY_SHARE_DIR:-/usr/local/share/${DEFAULT_SERVICE_NAME}}"
 MANAGE_SCRIPT_PATH="${SHARE_DIR}/install-relay.sh"
-CONFIG_DIR="${LDQ_RELAY_CONFIG_DIR:-/etc/${DEFAULT_SERVICE_NAME}}"
+CONFIG_DIR="${BEYONDBRIDGE_RELAY_CONFIG_DIR:-/etc/${DEFAULT_SERVICE_NAME}}"
 ENV_FILE="${CONFIG_DIR}/relay.env"
-LOG_DIR="${LDQ_RELAY_LOG_DIR:-/var/log/${DEFAULT_SERVICE_NAME}}"
+LOG_DIR="${BEYONDBRIDGE_RELAY_LOG_DIR:-/var/log/${DEFAULT_SERVICE_NAME}}"
 LOG_FILE="${LOG_DIR}/relay.log"
-SYSTEMD_RUNTIME_DIR="${LDQ_RELAY_SYSTEMD_RUNTIME_DIR:-/run/systemd/system}"
-SYSTEMD_DIR="${LDQ_RELAY_SYSTEMD_DIR:-/etc/systemd/system}"
-INIT_D_DIR="${LDQ_RELAY_INIT_D_DIR:-/etc/init.d}"
-SYSCTL_CONF_FILE="${LDQ_RELAY_SYSCTL_FILE:-/etc/sysctl.d/99-ldq-remote-relay.conf}"
-SERVICE_USER="ldq-relay"
+SYSTEMD_RUNTIME_DIR="${BEYONDBRIDGE_RELAY_SYSTEMD_RUNTIME_DIR:-/run/systemd/system}"
+SYSTEMD_DIR="${BEYONDBRIDGE_RELAY_SYSTEMD_DIR:-/etc/systemd/system}"
+INIT_D_DIR="${BEYONDBRIDGE_RELAY_INIT_D_DIR:-/etc/init.d}"
+SYSCTL_CONF_FILE="${BEYONDBRIDGE_RELAY_SYSCTL_FILE:-/etc/sysctl.d/99-beyondbridge-relay.conf}"
+SERVICE_USER="beyondbridge-relay"
 INVOKED_SCRIPT_PATH="${0:-}"
 
 ACTION="install"
@@ -71,15 +71,15 @@ P2P_ONLY_SET="0"
 MIRROR_SET="0"
 
 log_info() {
-  printf '[ldq-relay] %s\n' "$*" >&2
+  printf '[beyondbridge-relay] %s\n' "$*" >&2
 }
 
 log_warn() {
-  printf '[ldq-relay] [WARN] %s\n' "$*" >&2
+  printf '[beyondbridge-relay] [WARN] %s\n' "$*" >&2
 }
 
 die() {
-  printf '[ldq-relay] [ERROR] %s\n' "$*" >&2
+  printf '[beyondbridge-relay] [ERROR] %s\n' "$*" >&2
   exit 1
 }
 
@@ -93,7 +93,7 @@ Beyond Bridge 中继服务自动部署脚本 (支持 systemd / OpenRC / SysVinit
 操作模式:
   (默认)                  安装或平滑升级中继服务（保留已有密钥与配置）
   --status                查看当前安装版本、配置及服务运行状态
-  --uninstall             停止并移除服务与二进制（默认保留 /etc/ldq-remote-relay 配置）
+  --uninstall             停止并移除服务与二进制（默认保留 /etc/beyondbridge-relay 配置）
   --purge                 配合 --uninstall 使用，同时删除配置文件与日志
 
 配置参数:
@@ -732,11 +732,11 @@ write_cli_wrapper() {
   mkdir -p "$INSTALL_DIR" "$SHARE_DIR"
   chmod 755 "$SHARE_DIR"
 
-  # 1. 持久化完整部署/管理脚本到 SHARE_DIR，供 ldq-relay 离线改配/查看状态/卸载使用
+  # 1. 持久化完整部署/管理脚本到 SHARE_DIR，供 beyondbridge-relay 离线改配/查看状态/卸载使用
   dst_dir="$(CDPATH= cd -- "$(dirname -- "$MANAGE_SCRIPT_PATH")" 2>/dev/null && pwd || printf '%s' "$SHARE_DIR")"
   dst_file="${dst_dir}/$(basename -- "$MANAGE_SCRIPT_PATH")"
   copied_self="0"
-  if [ -n "$INVOKED_SCRIPT_PATH" ] && [ -r "$INVOKED_SCRIPT_PATH" ] && grep -q 'LDQ_RELAY_SOURCE_ONLY:-0' "$INVOKED_SCRIPT_PATH" 2>/dev/null; then
+  if [ -n "$INVOKED_SCRIPT_PATH" ] && [ -r "$INVOKED_SCRIPT_PATH" ] && grep -q 'BEYONDBRIDGE_RELAY_SOURCE_ONLY:-0' "$INVOKED_SCRIPT_PATH" 2>/dev/null; then
     src_dir="$(CDPATH= cd -- "$(dirname -- "$INVOKED_SCRIPT_PATH")" 2>/dev/null && pwd || printf '')"
     src_file="${src_dir}/$(basename -- "$INVOKED_SCRIPT_PATH")"
     if [ -n "$src_dir" ] && [ "$src_file" = "$dst_file" ]; then
@@ -752,17 +752,17 @@ write_cli_wrapper() {
     mirror_norm="$(normalize_mirror "$MIRROR_PREFIX")"
     script_dl_url="$(wrap_mirror_url "$DEFAULT_SCRIPT_URL" "$mirror_norm")"
     if http_download "$script_dl_url" "${MANAGE_SCRIPT_PATH}.new" >/dev/null 2>&1 && \
-       grep -q 'LDQ_RELAY_SOURCE_ONLY:-0' "${MANAGE_SCRIPT_PATH}.new" 2>/dev/null; then
+       grep -q 'BEYONDBRIDGE_RELAY_SOURCE_ONLY:-0' "${MANAGE_SCRIPT_PATH}.new" 2>/dev/null; then
       chmod 755 "${MANAGE_SCRIPT_PATH}.new"
       mv -f "${MANAGE_SCRIPT_PATH}.new" "$MANAGE_SCRIPT_PATH"
       copied_self="1"
     else
       rm -f "${MANAGE_SCRIPT_PATH}.new"
-      log_warn "未能缓存本地管理脚本到 ${MANAGE_SCRIPT_PATH}（首次执行 ldq-relay config/upgrade 时将按需自动拉取）"
+      log_warn "未能缓存本地管理脚本到 ${MANAGE_SCRIPT_PATH}（首次执行 beyondbridge-relay config/upgrade 时将按需自动拉取）"
     fi
   fi
 
-  # 2. 生成简洁入口 CLI 命令到 PATH（默认 /usr/local/bin/ldq-relay）
+  # 2. 生成简洁入口 CLI 命令到 PATH（默认 /usr/local/bin/beyondbridge-relay）
   {
     printf '#!/bin/sh\n'
     printf 'set -eu\n\n'
@@ -783,15 +783,15 @@ write_cli_wrapper() {
 
 show_help() {
   cat <<'HELP_EOF'
-Beyond Bridge 中继服务管理工具 (ldq-relay)
+Beyond Bridge 中继服务管理工具 (beyondbridge-relay)
 
 用法:
-  ldq-relay <命令|选项>
+  beyondbridge-relay <命令|选项>
 
 常用命令:
   status                    查看当前安装版本、参数配置与服务运行状态
   config [参数...]          离线调整参数并自动重启服务（无需重新下载，支持与安装脚本相同的参数）
-                            示例: sudo ldq-relay config --p2p-only --max-rooms 4096
+                            示例: sudo beyondbridge-relay config --p2p-only --max-rooms 4096
   start | stop | restart    启动 / 停止 / 重启中继服务
   logs [-f | -n <行数>]     查看运行日志（默认实时跟踪 -f）
   upgrade [参数...]         从 GitHub 在线拉取最新版本升级（保留已有密钥与配置）
@@ -799,16 +799,16 @@ Beyond Bridge 中继服务管理工具 (ldq-relay)
   help | -h | --help        显示帮助信息
 
 常用调参示例:
-  sudo ldq-relay config --port 34880 --token "NewSecretKey"
-  sudo ldq-relay config --p2p-only --max-rooms 4096 --max-replay-cache 262144
-  sudo ldq-relay config --no-p2p-only --max-relay-mbps -1
-  sudo ldq-relay --p2p-only          (也可省略 config 直接传调参选项)
+  sudo beyondbridge-relay config --port 34880 --token "NewSecretKey"
+  sudo beyondbridge-relay config --p2p-only --max-rooms 4096 --max-replay-cache 262144
+  sudo beyondbridge-relay config --no-p2p-only --max-relay-mbps -1
+  sudo beyondbridge-relay --p2p-only          (也可省略 config 直接传调参选项)
 HELP_EOF
 }
 
 require_root_cli() {
   if [ "$(id -u)" -ne 0 ]; then
-    printf '[ldq-relay] [ERROR] 请使用 root 权限执行，例如: sudo ldq-relay %s\n' "$*" >&2
+    printf '[beyondbridge-relay] [ERROR] 请使用 root 权限执行，例如: sudo beyondbridge-relay %s\n' "$*" >&2
     exit 1
   fi
 }
@@ -870,12 +870,12 @@ fetch_manage_script() {
     }
   else
     rm -f "$tmp_script"
-    printf '[ldq-relay] [ERROR] 未找到 curl 或 wget，无法拉取管理脚本\n' >&2
+    printf '[beyondbridge-relay] [ERROR] 未找到 curl 或 wget，无法拉取管理脚本\n' >&2
     return 1
   fi
-  if ! grep -q 'LDQ_RELAY_SOURCE_ONLY:-0' "$tmp_script" 2>/dev/null; then
+  if ! grep -q 'BEYONDBRIDGE_RELAY_SOURCE_ONLY:-0' "$tmp_script" 2>/dev/null; then
     rm -f "$tmp_script"
-    printf '[ldq-relay] [ERROR] 下载的管理脚本内容异常: %s\n' "$url" >&2
+    printf '[beyondbridge-relay] [ERROR] 下载的管理脚本内容异常: %s\n' "$url" >&2
     return 1
   fi
   chmod 755 "$tmp_script"
@@ -901,12 +901,12 @@ ensure_manage_script() {
 }
 
 run_manage_script() {
-  LDQ_RELAY_SOURCE_ONLY=0 \
-  LDQ_RELAY_INSTALL_DIR="$INSTALL_DIR" \
-  LDQ_RELAY_SHARE_DIR="$SHARE_DIR" \
-  LDQ_RELAY_CONFIG_DIR="$CONFIG_DIR" \
-  LDQ_RELAY_LOG_DIR="$LOG_DIR" \
-  LDQ_RELAY_CLI_FALLBACK_LINK="$CLI_FALLBACK_LINK" \
+  BEYONDBRIDGE_RELAY_SOURCE_ONLY=0 \
+  BEYONDBRIDGE_RELAY_INSTALL_DIR="$INSTALL_DIR" \
+  BEYONDBRIDGE_RELAY_SHARE_DIR="$SHARE_DIR" \
+  BEYONDBRIDGE_RELAY_CONFIG_DIR="$CONFIG_DIR" \
+  BEYONDBRIDGE_RELAY_LOG_DIR="$LOG_DIR" \
+  BEYONDBRIDGE_RELAY_CLI_FALLBACK_LINK="$CLI_FALLBACK_LINK" \
   exec sh "$MANAGE_SCRIPT" "$@"
 }
 
@@ -922,7 +922,7 @@ fallback_status() {
     printf '配置文件 : %s\n' "$ENV_FILE"
     cat "$ENV_FILE"
   elif [ -e "$ENV_FILE" ]; then
-    printf '配置文件 : %s (无读取权限，请使用 sudo ldq-relay status)\n' "$ENV_FILE"
+    printf '配置文件 : %s (无读取权限，请使用 sudo beyondbridge-relay status)\n' "$ENV_FILE"
   else
     printf '配置文件 : 未创建\n'
   fi
@@ -931,27 +931,27 @@ fallback_status() {
 service_ctl() {
   verb="$1"
   require_root_cli "$verb"
-  if [ -d "${LDQ_RELAY_SYSTEMD_RUNTIME_DIR:-/run/systemd/system}" ] && command -v systemctl >/dev/null 2>&1; then
+  if [ -d "${BEYONDBRIDGE_RELAY_SYSTEMD_RUNTIME_DIR:-/run/systemd/system}" ] && command -v systemctl >/dev/null 2>&1; then
     exec systemctl "$verb" "$SERVICE_NAME"
   elif command -v rc-service >/dev/null 2>&1; then
     exec rc-service "$SERVICE_NAME" "$verb"
-  elif [ -x "${LDQ_RELAY_INIT_D_DIR:-/etc/init.d}/${SERVICE_NAME}" ]; then
-    exec "${LDQ_RELAY_INIT_D_DIR:-/etc/init.d}/${SERVICE_NAME}" "$verb"
+  elif [ -x "${BEYONDBRIDGE_RELAY_INIT_D_DIR:-/etc/init.d}/${SERVICE_NAME}" ]; then
+    exec "${BEYONDBRIDGE_RELAY_INIT_D_DIR:-/etc/init.d}/${SERVICE_NAME}" "$verb"
   else
-    printf '[ldq-relay] [ERROR] 未检测到受支持的服务管理器，请检查服务是否已安装\n' >&2
+    printf '[beyondbridge-relay] [ERROR] 未检测到受支持的服务管理器，请检查服务是否已安装\n' >&2
     exit 1
   fi
 }
 
 show_logs() {
-  if [ -d "${LDQ_RELAY_SYSTEMD_RUNTIME_DIR:-/run/systemd/system}" ] && command -v journalctl >/dev/null 2>&1; then
+  if [ -d "${BEYONDBRIDGE_RELAY_SYSTEMD_RUNTIME_DIR:-/run/systemd/system}" ] && command -v journalctl >/dev/null 2>&1; then
     if [ "$#" -eq 0 ]; then
       exec journalctl -u "$SERVICE_NAME" -n 80 -f --no-pager
     fi
     exec journalctl -u "$SERVICE_NAME" --no-pager "$@"
   fi
   if [ ! -r "$LOG_FILE" ]; then
-    printf '[ldq-relay] [ERROR] 无法读取日志文件: %s（可尝试 sudo ldq-relay logs）\n' "$LOG_FILE" >&2
+    printf '[beyondbridge-relay] [ERROR] 无法读取日志文件: %s（可尝试 sudo beyondbridge-relay logs）\n' "$LOG_FILE" >&2
     exit 1
   fi
   if [ "$#" -eq 0 ]; then
@@ -1033,7 +1033,7 @@ case "$cmd" in
     run_manage_script --binary "$BIN_PATH" -y "$@"
     ;;
   *)
-    printf '[ldq-relay] [ERROR] 未知命令: %s（运行 ldq-relay --help 查看帮助）\n' "$cmd" >&2
+    printf '[beyondbridge-relay] [ERROR] 未知命令: %s（运行 beyondbridge-relay --help 查看帮助）\n' "$cmd" >&2
     exit 1
     ;;
 esac
@@ -1283,7 +1283,7 @@ EOF
 fetch_release_binary() {
   arch="$1"
   mirror="$(normalize_mirror "$MIRROR_PREFIX")"
-  tmp_dir="$(mktemp -d "${TMPDIR:-/tmp}/ldq-relay-deploy.XXXXXX")"
+  tmp_dir="$(mktemp -d "${TMPDIR:-/tmp}/beyondbridge-relay-deploy.XXXXXX")"
   trap 'rm -rf "$tmp_dir"' EXIT
 
   if [ -n "$LOCAL_BINARY" ]; then
@@ -1314,7 +1314,7 @@ fetch_release_binary() {
       relay-v*|v*) ;;
       *) tag_name="v${tag_name}" ;;
     esac
-    bin_name="ldq-remote-relay-${art_tag}-linux-${arch}"
+    bin_name="beyondbridge-relay-${art_tag}-linux-${arch}"
     dl_url="https://github.com/${REPO_SLUG}/releases/download/${tag_name}/${bin_name}"
     sums_url="https://github.com/${REPO_SLUG}/releases/download/${tag_name}/SHA256SUMS.txt"
 
@@ -1375,7 +1375,7 @@ run_status() {
       "${MAX_ROOMS:-1024}" "${MAX_REPLAY_CACHE:-65536}" "${MAX_REPLAY_PER_SCOPE:-2048}" "${UDP_BUFFER_KB:-7168}"
     printf '服务端密钥: %s\n' "${TOKEN:-<未配置>}"
   elif [ -e "$ENV_FILE" ]; then
-    printf '配置文件 : %s (无读取权限，请使用 sudo ldq-relay status 查看密钥与完整配置)\n' "$ENV_FILE"
+    printf '配置文件 : %s (无读取权限，请使用 sudo beyondbridge-relay status 查看密钥与完整配置)\n' "$ENV_FILE"
   else
     printf '配置文件 : 未创建\n'
   fi
@@ -1454,7 +1454,7 @@ run_install() {
 
   if [ "$TOKEN_SET" = "0" ] && [ -z "$TOKEN" ]; then
     if [ "$NON_INTERACTIVE" = "0" ] && [ -t 0 ]; then
-      printf '[ldq-relay] 请输入服务端信令密钥 (-token，直接回车自动生成强随机密钥): '
+      printf '[beyondbridge-relay] 请输入服务端信令密钥 (-token，直接回车自动生成强随机密钥): '
       IFS= read -r user_tok || true
       TOKEN="$(printf '%s' "$user_tok" | tr -d '\r\n')"
     fi
@@ -1519,11 +1519,11 @@ run_install() {
   fi
   printf 'Windows/Android 客户端填写此服务器 IP:%s 与上述密钥即可。\n' "$port_num"
   printf '常用命令:\n'
-  printf '  查看配置与状态 : sudo ldq-relay status\n'
-  printf '  离线修改参数   : sudo ldq-relay config --p2p-only --max-rooms 4096\n'
-  printf '  查看实时日志   : sudo ldq-relay logs\n'
-  printf '  在线升级服务   : sudo ldq-relay upgrade\n'
-  printf '  启停/卸载服务  : sudo ldq-relay restart | sudo ldq-relay uninstall\n'
+  printf '  查看配置与状态 : sudo beyondbridge-relay status\n'
+  printf '  离线修改参数   : sudo beyondbridge-relay config --p2p-only --max-rooms 4096\n'
+  printf '  查看实时日志   : sudo beyondbridge-relay logs\n'
+  printf '  在线升级服务   : sudo beyondbridge-relay upgrade\n'
+  printf '  启停/卸载服务  : sudo beyondbridge-relay restart | sudo beyondbridge-relay uninstall\n'
   printf '========================================================\n'
 }
 
@@ -1536,6 +1536,6 @@ main() {
   esac
 }
 
-if [ "${LDQ_RELAY_SOURCE_ONLY:-0}" != "1" ]; then
+if [ "${BEYONDBRIDGE_RELAY_SOURCE_ONLY:-0}" != "1" ]; then
   main "$@"
 fi

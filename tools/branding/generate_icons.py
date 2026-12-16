@@ -12,7 +12,7 @@ def png(path, size):
     path.parent.mkdir(parents=True, exist_ok=True)
     im.resize((size, size), resample).save(path)
 
-for path in ("tools/ldq-remote/assets/ldq-remote.ico", "tools/ldq-remote-viewer/ldq-remote-viewer.ico"):
+for path in ("tools/beyondbridge/assets/beyondbridge.ico", "tools/beyondbridge-viewer/beyondbridge-viewer.ico"):
     im.resize((256, 256), resample).save(ROOT / path, sizes=[(s, s) for s in (16, 24, 32, 48, 64, 128, 256)])
 # macOS expects an inset rounded tile with transparent padding. Opaque full-canvas
 # artwork gets an extra system mask/bezel; baking a black matte into alpha also
@@ -33,10 +33,10 @@ def macos_icon():
 
 mac_icon = macos_icon()
 mac_icon.save(ROOT / "tools/branding/macos-app-icon.png")
-for path in ("tools/ldq-remote/assets/appicon.icns", "tools/ldq-remote-streamer-macos/Support/viewericon.icns"):
+for path in ("tools/beyondbridge/assets/appicon.icns", "tools/beyondbridge-streamer-macos/Support/viewericon.icns"):
     mac_icon.save(ROOT / path)
-png("tools/ldq-remote/frontend/icon.png", 512)
-png("tools/ldq-remote/assets/ldq-remote-32.png", 32)
+png("tools/beyondbridge/frontend/icon.png", 512)
+png("tools/beyondbridge/assets/beyondbridge-32.png", 32)
 
 # Platform tray templates represent the artwork's colored mark as alpha.
 r, g, b, _ = im.split()
@@ -48,7 +48,7 @@ android_mono.putalpha(mask.resize((512, 512), resample))
 mono_path = ROOT / "app/src/main/res/drawable-nodpi/bb_launcher_monochrome.png"
 mono_path.parent.mkdir(parents=True, exist_ok=True)
 android_mono.save(mono_path)
-traydir = ROOT / "tools/ldq-remote/assets/tray"
+traydir = ROOT / "tools/beyondbridge/assets/tray"
 traydir.mkdir(parents=True, exist_ok=True)
 for size in (16, 18, 20, 24, 32, 36, 48, 64):
     alpha = mask.resize((size, size), resample)

@@ -10,12 +10,12 @@ set -euo pipefail
 
 APP_DIR=""
 P12_PATH=""
-P12_PASS_ENV="LDQ_MACOS_P12_PASSWORD"
-P12_B64_ENV="LDQ_MACOS_P12_BASE64"
+P12_PASS_ENV="BEYONDBRIDGE_MACOS_P12_PASSWORD"
+P12_B64_ENV="BEYONDBRIDGE_MACOS_P12_BASE64"
 IDENTITY="${APPLE_CODESIGN_IDENTITY:-}"
-EXPECTED_SHA1="${LDQ_MACOS_CERT_SHA1:-}"
+EXPECTED_SHA1="${BEYONDBRIDGE_MACOS_CERT_SHA1:-}"
 REQUIRE_CERT=0
-HARDENED_RUNTIME="${LDQ_MACOS_HARDENED_RUNTIME:-0}"
+HARDENED_RUNTIME="${BEYONDBRIDGE_MACOS_HARDENED_RUNTIME:-0}"
 
 usage() {
   cat << 'EOF'
@@ -24,8 +24,8 @@ Usage: sign-macos-app.sh --app <path/to/BB远控.app> [options]
 Options:
   --app <path>             Path to .app bundle (required)
   --p12 <file>             PKCS#12 (.p12) signing bundle path
-  --p12-pass-env <var>     Env var containing .p12 password (default: LDQ_MACOS_P12_PASSWORD)
-  --p12-b64-env <var>      Env var containing base64-encoded .p12 (default: LDQ_MACOS_P12_BASE64)
+  --p12-pass-env <var>     Env var containing .p12 password (default: BEYONDBRIDGE_MACOS_P12_PASSWORD)
+  --p12-b64-env <var>      Env var containing base64-encoded .p12 (default: BEYONDBRIDGE_MACOS_P12_BASE64)
   --identity <name|sha1>   Existing Keychain signing identity (or APPLE_CODESIGN_IDENTITY)
   --expected-sha1 <hex>    Assert certificate leaf SHA-1 matches before signing
   --require-cert           Fail if no certificate identity is configured (no ad-hoc fallback)
@@ -57,7 +57,7 @@ if [[ "$(uname -s)" != "Darwin" ]]; then
   exit 1
 fi
 
-WORK_DIR="$(mktemp -d "${TMPDIR:-/tmp}/ldq-codesign-XXXXXX")"
+WORK_DIR="$(mktemp -d "${TMPDIR:-/tmp}/beyondbridge-codesign-XXXXXX")"
 TMP_KEYCHAIN=""
 ORIG_KEYCHAINS=()
 ORIG_DEFAULT_KC=""
@@ -196,9 +196,9 @@ xattr -cr "$APP_DIR" 2>/dev/null || true
 
 MACOS_DIR="${APP_DIR}/Contents/MacOS"
 HELPERS_DIR="${APP_DIR}/Contents/Helpers"
-if [[ -f "${MACOS_DIR}/ldq-remote-service" ]]; then
-  chmod +x "${MACOS_DIR}/ldq-remote-service"
-  sign_item "com.ldq.remote.service" "${MACOS_DIR}/ldq-remote-service"
+if [[ -f "${MACOS_DIR}/beyondbridge-service" ]]; then
+  chmod +x "${MACOS_DIR}/beyondbridge-service"
+  sign_item "com.beyondbridge.remote.service" "${MACOS_DIR}/beyondbridge-service"
 fi
 
 sign_helper_if_present() {
@@ -212,12 +212,12 @@ sign_helper_if_present() {
   done
 }
 
-sign_helper_if_present "com.ldq.remote.streamer" "ldq-remote-streamer"
-sign_helper_if_present "com.ldq.remote.viewer" "ldq-remote-viewer"
+sign_helper_if_present "com.beyondbridge.remote.streamer" "beyondbridge-streamer"
+sign_helper_if_present "com.beyondbridge.remote.viewer" "beyondbridge-viewer"
 
-BUNDLE_ID="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "${APP_DIR}/Contents/Info.plist" 2>/dev/null || echo 'com.ldq.remote.desktop')"
-if [[ -f "${MACOS_DIR}/ldq-remote" ]]; then
-  chmod +x "${MACOS_DIR}/ldq-remote"
+BUNDLE_ID="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "${APP_DIR}/Contents/Info.plist" 2>/dev/null || echo 'com.beyondbridge.remote.desktop')"
+if [[ -f "${MACOS_DIR}/beyondbridge" ]]; then
+  chmod +x "${MACOS_DIR}/beyondbridge"
 fi
 sign_item "$BUNDLE_ID" "$APP_DIR"
 
@@ -225,11 +225,11 @@ codesign --verify --deep --strict "$APP_DIR"
 
 if [[ "$PIN_SELF_SIGNED_LEAF" -eq 1 && -n "$LEAF_SHA1" ]]; then
   for check_target in \
-    "${MACOS_DIR}/ldq-remote-service" \
-    "${HELPERS_DIR}/ldq-remote-streamer" \
-    "${MACOS_DIR}/ldq-remote-streamer" \
-    "${HELPERS_DIR}/ldq-remote-viewer" \
-    "${MACOS_DIR}/ldq-remote-viewer" \
+    "${MACOS_DIR}/beyondbridge-service" \
+    "${HELPERS_DIR}/beyondbridge-streamer" \
+    "${MACOS_DIR}/beyondbridge-streamer" \
+    "${HELPERS_DIR}/beyondbridge-viewer" \
+    "${MACOS_DIR}/beyondbridge-viewer" \
     "$APP_DIR"; do
     [[ -e "$check_target" ]] || continue
     REQ_OUT="$(codesign -d -r- "$check_target" 2>&1)"

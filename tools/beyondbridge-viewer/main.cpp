@@ -1,0 +1,2345 @@
+#include <winsock2.h>
+#include <ws2tcpip.h>
+#include <windows.h>
+#include <imm.h>
+#include <msctf.h>
+#include <shellapi.h>
+
+#include <algorithm>
+#include <cmath>
+#include <cstring>
+#include <iostream>
+#include <memory>
+#include <mutex>
+#include <string>
+
+#include "direct_stream_host.hpp"
+#include "hud_overlay.hpp"
+#include "rdp_ax_host.hpp"
+#include "shortcut_interceptor.hpp"
+#include "viewer_log.hpp"
+#include "viewer_protocol.hpp"
+
+using namespace beyondbridge_viewer;
+
+namespace {
+
+constexpr UINT kMsgCtrlUpdate = WM_APP + 10;
+constexpr UINT kMsgHookScanCode = WM_APP + 11;
+constexpr UINT kMsgToggleFullscreen = WM_APP + 12;
+constexpr UINT kMsgOpenHudPanel = WM_APP + 13;
+constexpr UINT kMsgResyncIntercept = WM_APP + 14;
+constexpr UINT kMsgStreamEvent = WM_APP + 15;
+constexpr UINT kMsgToggleTempIntercept = WM_APP + 16;
+constexpr UINT_PTR kTimerResizeDebounce = 1;
+constexpr UINT_PTR kTimerPostLoginSync = 2;
+constexpr UINT_PTR kTimerFocusGuard = 3;
+constexpr UINT_PTR kTimerRdpAutoRecover = 4;
+constexpr UINT_PTR kTimerResizeNoticeClear = 5;
+constexpr UINT_PTR kTimerStreamAutoRecover = 6;
+constexpr UINT_PTR kTimerThumbnail = 7;
+
+struct StreamUiEvent {
+  enum class Kind { CONNECTED, RESIZING, HOST_UPDATING, SESSION_ENDED, DISCONNECTED, FATAL_ERROR, STATS } kind = Kind::STATS;
+  int width = 0;
+  int height = 0;
+  double fps = 0.0;
+  double rxMbps = 0.0;
+  int64_t retransTotal = -1;
+  std::string codecTag;
+  std::string message;
+  std::string reason;
+  std::string by;
+};
+
+using SetDpiAwarenessCtxFn = BOOL(WINAPI*)(HANDLE);
+using DwmSetWindowAttrFn = HRESULT(WINAPI*)(HWND, DWORD, LPCVOID, DWORD);
+using ChangeWindowMsgFilterExFn = BOOL(WINAPI*)(HWND, UINT, DWORD, void*);
+
+void enableWindowFileDrop(HWND hwnd) {
+  if (!hwnd) return;
+  DragAcceptFiles(hwnd, TRUE);
+  HMODULE u32 = GetModuleHandleW(L"user32.dll");
+  if (!u32) return;
+  auto fn = reinterpret_cast<ChangeWindowMsgFilterExFn>(GetProcAddress(u32, "ChangeWindowMessageFilterEx"));
+  if (fn) {
+    constexpr DWORD kMsgFltAllow = 1;
+    constexpr UINT kWmCopyGlobalData = 0x0049;
+    fn(hwnd, WM_DROPFILES, kMsgFltAllow, nullptr);
+    fn(hwnd, WM_COPYDATA, kMsgFltAllow, nullptr);
+    fn(hwnd, kWmCopyGlobalData, kMsgFltAllow, nullptr);
+  }
+}
+
+void enablePerMonitorDpiAwareness() {
+  HMODULE u32 = GetModuleHandleW(L"user32.dll");
+  if (!u32) return;
+  auto fn = reinterpret_cast<SetDpiAwarenessCtxFn>(GetProcAddress(u32, "SetProcessDpiAwarenessContext"));
+  if (fn) {
+    // DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2 = (DPI_AWARENESS_CONTEXT)-4
+    fn(reinterpret_cast<HANDLE>(static_cast<intptr_t>(-4)));
+  }
+}
+
+void applyViewerWindowTheme(HWND hwnd, bool lightTheme) {
+  if (!hwnd) return;
+  HMODULE dwm = LoadLibraryW(L"dwmapi.dll");
+  if (!dwm) return;
+  auto fn = reinterpret_cast<DwmSetWindowAttrFn>(GetProcAddress(dwm, "DwmSetWindowAttribute"));
+  if (fn) {
+    BOOL dark = lightTheme ? FALSE : TRUE;
+    // DWMWA_USE_IMMERSIVE_DARK_MODE = 20 (Win11 / Win10 20H1+)
+    fn(hwnd, 20, &dark, sizeof(dark));
+    fn(hwnd, 19, &dark, sizeof(dark));
+    // DWMWA_BORDER_COLOR = 34, DWMWA_CAPTION_COLOR = 35, DWMWA_TEXT_COLOR = 36 (Win11+)
+    COLORREF captionCol = lightTheme ? RGB(244, 245, 247) : RGB(10, 10, 12);
+    COLORREF textCol = lightTheme ? RGB(17, 24, 39) : RGB(250, 250, 250);
+    COLORREF borderCol = lightTheme ? RGB(226, 228, 234) : RGB(39, 39, 46);
+    fn(hwnd, 35, &captionCol, sizeof(captionCol));
+    fn(hwnd, 36, &textCol, sizeof(textCol));
+    fn(hwnd, 34, &borderCol, sizeof(borderCol));
+  }
+  FreeLibrary(dwm);
+}
+
+void setWindowCornerPreference(HWND hwnd, bool rounded) {
+  if (!hwnd) return;
+  HMODULE dwm = LoadLibraryW(L"dwmapi.dll");
+  if (!dwm) return;
+  auto fn = reinterpret_cast<DwmSetWindowAttrFn>(GetProcAddress(dwm, "DwmSetWindowAttribute"));
+  if (fn) {
+    // DWMWA_WINDOW_CORNER_PREFERENCE = 33; DWMWCP_ROUND = 2, DWMWCP_DEFAULT = 0.
+    DWORD pref = rounded ? 2u : 0u;
+    fn(hwnd, 33, &pref, sizeof(pref));
+  }
+  FreeLibrary(dwm);
+}
+
+int queryDpiForWindow(HWND hwnd) {
+  if (hwnd) {
+    HMODULE user32 = GetModuleHandleW(L"user32.dll");
+    if (user32) {
+      using GetDpiForWindowFn = UINT(WINAPI*)(HWND);
+      auto fn = reinterpret_cast<GetDpiForWindowFn>(GetProcAddress(user32, "GetDpiForWindow"));
+      if (fn) {
+        UINT dpi = fn(hwnd);
+        if (dpi > 0) return static_cast<int>(dpi);
+      }
+    }
+  }
+  HDC hdc = GetDC(hwnd);
+  int dpi = hdc ? GetDeviceCaps(hdc, LOGPIXELSX) : 96;
+  if (hdc) ReleaseDC(hwnd, hdc);
+  return (dpi > 0) ? dpi : 96;
+}
+
+struct ViewerApp {
+  HWND mainHwnd = nullptr;
+  HINSTANCE hInst = nullptr;
+  ViewerConfig cfg{};
+  ViewerTelemetry telemetry{};
+  DesktopControlClient ctrl;
+  RdpAxHost rdp;
+  DirectStreamHost directStream;
+  HudOverlay hud;
+  ShortcutInterceptor interceptor;
+
+  bool isDirectStream = false;
+  bool isConnected = false;
+  bool isConnecting = true;
+  bool isFullscreen = false;
+  bool isFloating = false;
+  bool isFloatingLarge = false;
+  bool preFloatingFullscreen = false;
+  WINDOWPLACEMENT preFloatingPlacement{sizeof(WINDOWPLACEMENT)};
+  bool tempInterceptSuspended = false;
+  bool suspendedLostFocus = false;
+  bool isAdaptingResolution = false;
+  bool isHostUpdating = false;
+  bool isReconnecting = false;
+  bool isSessionEnded = false;
+  std::string sessionEndedReason;
+  std::string sessionEndedBy;
+  bool userClosed = false;
+  int hostUpdatingWaitSec = 0;
+  ULONGLONG hostUpdatingStartedTick = 0;
+  int rdpRecoverAttempts = 0;
+  ITfThreadMgr* tfThreadMgr = nullptr;
+  int sizingStartCW = 0;
+  int sizingStartCH = 0;
+  int sizingCornerWidthDrives = -1;
+  WINDOWPLACEMENT savedPlacement{sizeof(WINDOWPLACEMENT)};
+  std::string statusNotice;
+  std::string lastTelemetryNotice;
+  bool transientNoticeActive = false;
+
+  std::mutex msgMu;
+  std::vector<ControlMessage> pendingMsgs;
+  std::mutex streamEvMu;
+  std::vector<StreamUiEvent> pendingStreamEvs;
+};
+
+ViewerApp* g_app = nullptr;
+
+std::string readStdinFirstLine() {
+  HANDLE hIn = GetStdHandle(STD_INPUT_HANDLE);
+  if (hIn == INVALID_HANDLE_VALUE || hIn == nullptr) return {};
+  std::string line;
+  char buf[4096];
+  DWORD nRead = 0;
+  while (ReadFile(hIn, buf, sizeof(buf), &nRead, nullptr) && nRead > 0) {
+    for (DWORD i = 0; i < nRead; ++i) {
+      if (buf[i] == '\n') {
+        if (!line.empty() && line.back() == '\r') line.pop_back();
+        return line;
+      }
+      line.push_back(buf[i]);
+    }
+  }
+  if (!line.empty() && line.back() == '\r') line.pop_back();
+  return line;
+}
+
+bool parseCommandLineArgs(int argc, wchar_t** argv, ViewerConfig& cfg, bool& stdinInit) {
+  stdinInit = false;
+  for (int i = 1; i < argc; ++i) {
+    std::wstring a = argv[i];
+    auto nextVal = [&](std::string& dst) {
+      if (i + 1 < argc) dst = wideToUtf8(argv[++i]);
+    };
+    if (a == L"--stdin-init") {
+      stdinInit = true;
+    } else if (a == L"--host") {
+      nextVal(cfg.host);
+    } else if (a == L"--port" && i + 1 < argc) {
+      cfg.port = std::atoi(wideToUtf8(argv[++i]).c_str());
+    } else if (a == L"--user") {
+      nextVal(cfg.username);
+    } else if (a == L"--domain") {
+      nextVal(cfg.domain);
+    } else if (a == L"--password") {
+      nextVal(cfg.password);
+    } else if (a == L"--unlock-password") {
+      nextVal(cfg.unlockPassword);
+    } else if (a == L"--name") {
+      nextVal(cfg.profileName);
+    } else if (a == L"--width" && i + 1 < argc) {
+      cfg.width = std::atoi(wideToUtf8(argv[++i]).c_str());
+    } else if (a == L"--height" && i + 1 < argc) {
+      cfg.height = std::atoi(wideToUtf8(argv[++i]).c_str());
+    } else if (a == L"--scale" && i + 1 < argc) {
+      cfg.scalePercent = std::atoi(wideToUtf8(argv[++i]).c_str());
+    } else if (a == L"--windowed") {
+      cfg.fullscreen = false;
+    } else if (a == L"--fullscreen") {
+      cfg.fullscreen = true;
+    } else if (a == L"--no-intercept") {
+      cfg.interceptSystemKeys = false;
+    } else if (a == L"--intercept") {
+      cfg.interceptSystemKeys = true;
+    }
+  }
+  return stdinInit || !cfg.host.empty();
+}
+
+void persistViewerConfigToDesktop(ViewerApp* app) {
+  if (!app) return;
+  if (app->isDirectStream) {
+    app->ctrl.sendSaveStreamDisplay(app->cfg, app->isFullscreen);
+  } else {
+    app->ctrl.sendSaveDisplay(
+        app->cfg.width,
+        app->cfg.height,
+        app->cfg.scalePercent,
+        app->isFullscreen,
+        app->cfg.interceptSystemKeys);
+  }
+}
+
+void refreshHudState(ViewerApp* app) {
+  if (!app) return;
+  const int curW = app->isDirectStream ? app->directStream.currentWidth() : app->rdp.currentWidth();
+  const int curH = app->isDirectStream ? app->directStream.currentHeight() : app->rdp.currentHeight();
+  app->hud.updateState(
+      app->cfg,
+      app->telemetry,
+      curW,
+      curH,
+      app->isConnected,
+      app->isConnecting,
+      app->isFullscreen,
+      app->interceptor.isActive(),
+      app->statusNotice,
+      app->tempInterceptSuspended,
+      app->isAdaptingResolution,
+      app->isHostUpdating,
+      app->hostUpdatingWaitSec,
+      app->isReconnecting,
+      app->isSessionEnded,
+      app->sessionEndedReason,
+      app->isFloating);
+}
+
+void setTransientStatusNotice(ViewerApp* app, std::string msg, UINT durationMs = 5000) {
+  if (!app) return;
+  app->statusNotice = std::move(msg);
+  app->transientNoticeActive = true;
+  if (app->mainHwnd) {
+    SetTimer(app->mainHwnd, kTimerResizeNoticeClear, durationMs, nullptr);
+  }
+  refreshHudState(app);
+}
+
+void syncRdpViewport(ViewerApp* app) {
+  if (!app || app->isDirectStream || !app->mainHwnd) return;
+  app->rdp.syncViewportToParent();
+}
+
+bool resolveLockedWindowAspect(const ViewerApp* app, int& outAspectW, int& outAspectH) {
+  if (!app) return false;
+  if (!app->isFloating && (app->cfg.width <= 0 || app->cfg.height <= 0)) {
+    return false;
+  }
+  if (app->isDirectStream && !app->isAdaptingResolution && app->directStream.isVideoReady()) {
+    const int sw = app->directStream.currentWidth();
+    const int sh = app->directStream.currentHeight();
+    if (sw > 0 && sh > 0) {
+      outAspectW = sw;
+      outAspectH = sh;
+      return true;
+    }
+  } else if (!app->isDirectStream && app->isConnected && !app->isConnecting) {
+    const int rw = app->rdp.currentWidth();
+    const int rh = app->rdp.currentHeight();
+    if (rw > 0 && rh > 0) {
+      outAspectW = rw;
+      outAspectH = rh;
+      return true;
+    }
+  }
+  if (app->cfg.width > 0 && app->cfg.height > 0) {
+    outAspectW = app->cfg.width;
+    outAspectH = app->cfg.height;
+    return true;
+  }
+  outAspectW = 16;
+  outAspectH = 9;
+  return app->isFloating;
+}
+
+void snapWindowToFixedAspect(ViewerApp* app, int aspectW, int aspectH) {
+  if (!app || !app->mainHwnd || aspectW <= 0 || aspectH <= 0 ||
+      app->isFullscreen || app->isFloating || IsZoomed(app->mainHwnd) || IsIconic(app->mainHwnd)) {
+    return;
+  }
+  RECT wr{}, cr{};
+  if (!GetWindowRect(app->mainHwnd, &wr) || !GetClientRect(app->mainHwnd, &cr)) {
+    return;
+  }
+  const int frameW = std::max<int>(0, (wr.right - wr.left) - (cr.right - cr.left));
+  const int frameH = std::max<int>(0, (wr.bottom - wr.top) - (cr.bottom - cr.top));
+  const int curCW = std::max<int>(1, cr.right - cr.left);
+  const int curCH = std::max<int>(1, cr.bottom - cr.top);
+
+  HMONITOR hMon = MonitorFromWindow(app->mainHwnd, MONITOR_DEFAULTTONEAREST);
+  MONITORINFO mi{sizeof(mi)};
+  int maxClientW = curCW;
+  int maxClientH = curCH;
+  RECT workRc{0, 0, GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN)};
+  if (GetMonitorInfoW(hMon, &mi)) {
+    workRc = mi.rcWork;
+  }
+  maxClientW = std::max<int>(320, (workRc.right - workRc.left) - frameW);
+  maxClientH = std::max<int>(240, (workRc.bottom - workRc.top) - frameH);
+
+  const double ratio = static_cast<double>(aspectW) / static_cast<double>(aspectH);
+  const int desiredCW = static_cast<int>(std::lround(std::sqrt(static_cast<double>(curCW) * curCH * ratio)));
+  int nextCW = curCW;
+  int nextCH = curCH;
+  stream::fitClientSizeToAspectInBounds(desiredCW, 0, aspectW, aspectH, maxClientW, maxClientH, nextCW, nextCH);
+  if (nextCW == curCW && nextCH == curCH) {
+    return;
+  }
+
+  const int nextWinW = nextCW + frameW;
+  const int nextWinH = nextCH + frameH;
+  const int cx = (wr.left + wr.right) / 2;
+  const int cy = (wr.top + wr.bottom) / 2;
+  const int minX = static_cast<int>(workRc.left);
+  const int minY = static_cast<int>(workRc.top);
+  const int maxX = std::max<int>(minX, static_cast<int>(workRc.right) - nextWinW);
+  const int maxY = std::max<int>(minY, static_cast<int>(workRc.bottom) - nextWinH);
+  const int nextX = std::clamp(cx - nextWinW / 2, minX, maxX);
+  const int nextY = std::clamp(cy - nextWinH / 2, minY, maxY);
+  SetWindowPos(app->mainHwnd, nullptr, nextX, nextY, nextWinW, nextWinH, SWP_NOZORDER | SWP_NOACTIVATE);
+}
+
+bool isInternalHudWindow(const ViewerApp* app, HWND target) {
+  if (!app || !target) return false;
+  return target == app->mainHwnd ||
+         target == app->hud.panelWindow() ||
+         target == app->hud.capsuleWindow() ||
+         target == app->hud.netHudWindow() ||
+         target == app->hud.waitWindow() ||
+         target == app->hud.floatingOverlayWindow();
+}
+
+void releaseRemoteModifiersOnTempSuspend(ViewerApp* app) {
+  if (!app) return;
+  if (app->isDirectStream) {
+    app->directStream.releaseAllHeldKeys();
+    return;
+  }
+  struct ModKey {
+    UINT vk;
+    LONG scan;
+  };
+  static constexpr ModKey kMods[] = {
+      {VK_LCONTROL, 0x1D},
+      {VK_RCONTROL, 0x11D},
+      {VK_LMENU, 0x38},
+      {VK_RMENU, 0x138},
+  };
+  for (const auto& m : kMods) {
+    if ((GetAsyncKeyState(static_cast<int>(m.vk)) & 0x8000) != 0) {
+      app->rdp.sendHookKey(m.vk, m.scan, true, false);
+    }
+  }
+}
+
+void syncInterceptAndHud(ViewerApp* app) {
+  if (!app) return;
+  if (!app->isDirectStream && !app->isConnected && app->rdp.isConnected()) {
+    logViewer("[state] rdp.isConnected() promoted app->isConnected=true");
+    app->isConnected = true;
+    app->isConnecting = false;
+    if (!app->transientNoticeActive &&
+        beyondbridge_viewer::hud_fmt::classifyStatusNoticeTone(
+            app->statusNotice, app->isAdaptingResolution, app->tempInterceptSuspended) ==
+            beyondbridge_viewer::hud_fmt::HudNoticeTone::Info) {
+      app->statusNotice.clear();
+    }
+    refreshHudState(app);
+  }
+  const bool mstscHookBypass = !app->isDirectStream && (app->rdp.appliedKeyboardHookMode() == 1);
+  const bool effectiveIntercept = app->cfg.interceptSystemKeys && !app->tempInterceptSuspended && !app->isFloating;
+  bool changed = app->interceptor.syncState(
+      effectiveIntercept,
+      app->isConnected,
+      app->hud.isPanelOpen(),
+      mstscHookBypass,
+      app->cfg.interceptSystemKeys,
+      app->tempInterceptSuspended,
+      app->isDirectStream);
+  if (changed) {
+    refreshHudState(app);
+  }
+}
+
+void clearHostUpdatingState(ViewerApp* app) {
+  if (!app) return;
+  app->isHostUpdating = false;
+  app->isReconnecting = false;
+  app->hostUpdatingWaitSec = 0;
+  app->hostUpdatingStartedTick = 0;
+  if (app->mainHwnd) {
+    KillTimer(app->mainHwnd, kTimerStreamAutoRecover);
+  }
+}
+
+void clearSessionEndedState(ViewerApp* app) {
+  if (!app) return;
+  app->isSessionEnded = false;
+  app->sessionEndedReason.clear();
+  app->sessionEndedBy.clear();
+}
+
+void enterSessionEndedState(
+    ViewerApp* app,
+    const std::string& reason,
+    const std::string& by,
+    const std::string& msg) {
+  if (!app || app->userClosed) return;
+  const bool newlyEntered = !app->isSessionEnded;
+  app->isSessionEnded = true;
+  app->sessionEndedReason = (reason == "taken_over") ? "taken_over" : "kicked";
+  app->sessionEndedBy = by;
+  app->isHostUpdating = false;
+  app->isReconnecting = false;
+  app->isConnected = false;
+  app->isConnecting = false;
+  app->isAdaptingResolution = false;
+  app->transientNoticeActive = false;
+  app->hostUpdatingWaitSec = 0;
+  app->hostUpdatingStartedTick = 0;
+  if (app->mainHwnd) {
+    KillTimer(app->mainHwnd, kTimerRdpAutoRecover);
+    KillTimer(app->mainHwnd, kTimerResizeNoticeClear);
+    KillTimer(app->mainHwnd, kTimerStreamAutoRecover);
+    KillTimer(app->mainHwnd, kTimerPostLoginSync);
+  }
+  app->statusNotice = !msg.empty() ? msg : stream::formatSessionEndedMessage(app->sessionEndedReason, app->sessionEndedBy);
+  if (newlyEntered && app->isDirectStream) {
+    app->directStream.releaseAllHeldKeys();
+  }
+  syncInterceptAndHud(app);
+  refreshHudState(app);
+}
+
+void enterHostUpdatingState(ViewerApp* app, int waitSec, const std::string& msg) {
+  if (!app || app->userClosed || app->isSessionEnded) return;
+  const bool newlyEntered = !app->isHostUpdating;
+  app->isHostUpdating = true;
+  app->isReconnecting = false;
+  app->isConnected = false;
+  app->isConnecting = false;
+  app->isAdaptingResolution = false;
+  app->transientNoticeActive = false;
+  if (app->mainHwnd) {
+    KillTimer(app->mainHwnd, kTimerRdpAutoRecover);
+    KillTimer(app->mainHwnd, kTimerResizeNoticeClear);
+    KillTimer(app->mainHwnd, kTimerStreamAutoRecover);
+  }
+  if (app->hostUpdatingStartedTick == 0) {
+    app->hostUpdatingStartedTick = GetTickCount64();
+  }
+  const int localElapsed = static_cast<int>((GetTickCount64() - app->hostUpdatingStartedTick) / 1000ULL);
+  app->hostUpdatingWaitSec = (std::max)(waitSec, localElapsed);
+  app->statusNotice = !msg.empty() ? msg : "更新完成后将自动重连";
+  if (newlyEntered && app->isDirectStream) {
+    app->directStream.releaseAllHeldKeys();
+  }
+  syncInterceptAndHud(app);
+  refreshHudState(app);
+}
+
+void enterReconnectingState(ViewerApp* app, const std::string& msg) {
+  if (!app || app->userClosed || app->isHostUpdating || app->isSessionEnded) return;
+  const bool newlyEntered = !app->isReconnecting;
+  app->isReconnecting = true;
+  app->isConnected = false;
+  app->isConnecting = true;
+  app->isAdaptingResolution = false;
+  app->transientNoticeActive = false;
+  if (app->mainHwnd) {
+    KillTimer(app->mainHwnd, kTimerResizeNoticeClear);
+  }
+  if (app->hostUpdatingStartedTick == 0) {
+    app->hostUpdatingStartedTick = GetTickCount64();
+  }
+  app->hostUpdatingWaitSec = static_cast<int>((GetTickCount64() - app->hostUpdatingStartedTick) / 1000ULL);
+  app->statusNotice = !msg.empty() ? msg : "网络波动，正在尝试恢复";
+  if (newlyEntered && app->isDirectStream) {
+    app->directStream.releaseAllHeldKeys();
+  }
+  syncInterceptAndHud(app);
+  refreshHudState(app);
+  if (app->mainHwnd) {
+    SetTimer(app->mainHwnd, kTimerStreamAutoRecover, 1800, nullptr);
+  }
+}
+
+void setTempInterceptSuspended(ViewerApp* app, bool suspend, const char* reason) {
+  if (!app) return;
+  if (suspend) {
+    if (!app->cfg.interceptSystemKeys || !app->isConnected || app->hud.isPanelOpen()) return;
+    if (app->tempInterceptSuspended) return;
+    app->tempInterceptSuspended = true;
+    app->suspendedLostFocus = false;
+    releaseRemoteModifiersOnTempSuspend(app);
+    if (app->mainHwnd) {
+      KillTimer(app->mainHwnd, kTimerResizeNoticeClear);
+    }
+    app->transientNoticeActive = false;
+    app->statusNotice = "已按 Ctrl+Alt 临时暂停快捷键拦截（点击画面、切回获焦或再按 Ctrl+Alt 恢复）";
+    logViewer("[hook] temporary intercept suspended reason=%s", reason ? reason : "unknown");
+    syncInterceptAndHud(app);
+    app->interceptor.promoteHookToFront();
+    refreshHudState(app);
+    return;
+  }
+  if (!app->tempInterceptSuspended) return;
+  app->tempInterceptSuspended = false;
+  app->suspendedLostFocus = false;
+  logViewer("[hook] temporary intercept resumed reason=%s", reason ? reason : "unknown");
+  syncInterceptAndHud(app);
+  app->interceptor.promoteHookToFront();
+  if (app->cfg.interceptSystemKeys) {
+    setTransientStatusNotice(app, "已恢复前台焦点快捷键拦截", 4000);
+  } else {
+    refreshHudState(app);
+  }
+}
+
+void applyInterceptToggle(ViewerApp* app, bool enabled, bool persistToDesktop) {
+  if (!app) return;
+  app->cfg.interceptSystemKeys = enabled;
+  app->tempInterceptSuspended = false;
+  app->suspendedLostFocus = false;
+  std::string notice;
+  if (!app->isDirectStream) {
+    app->rdp.updateKeyboardHookMode(enabled);
+  }
+  if (!app->isDirectStream && enabled && app->isConnected && app->rdp.appliedKeyboardHookMode() == 0) {
+    notice = "已开启快捷键拦截（当前会话启动时未启用系统钩子，重连后 Win/Alt+Tab 生效）";
+  } else {
+    notice = enabled
+        ? "已开启前台焦点快捷键拦截"
+        : "已关闭快捷键拦截（系统快捷键仅在本机生效）";
+  }
+  if (persistToDesktop) {
+    persistViewerConfigToDesktop(app);
+  }
+  syncInterceptAndHud(app);
+  setTransientStatusNotice(app, std::move(notice), 4000);
+}
+
+void applyFullscreenMode(ViewerApp* app, bool wantFullscreen) {
+  if (!app || !app->mainHwnd || app->isFullscreen == wantFullscreen) return;
+  if (wantFullscreen && app->isFloating) {
+    app->hud.resetFloatingDockState();
+    WINDOWPLACEMENT restorePl = app->preFloatingFullscreen ? app->savedPlacement : app->preFloatingPlacement;
+    app->isFloating = false;
+    setWindowCornerPreference(app->mainHwnd, false);
+    const DWORD clipFlagRestore = (!app->isDirectStream) ? WS_CLIPCHILDREN : 0;
+    LONG styleRestore = GetWindowLongW(app->mainHwnd, GWL_STYLE);
+    SetWindowLongW(app->mainHwnd, GWL_STYLE, (styleRestore & ~WS_POPUP) | WS_OVERLAPPEDWINDOW | clipFlagRestore);
+    SetWindowPos(app->mainHwnd, HWND_NOTOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_FRAMECHANGED);
+    SetWindowPlacement(app->mainHwnd, &restorePl);
+    if (!app->isDirectStream) {
+      app->rdp.setSmartSizing(stream::shouldUseRdpSmartSizing(app->cfg.width, app->cfg.height, app->cfg.dynamicResolution));
+    }
+  }
+  app->isFullscreen = wantFullscreen;
+  app->cfg.fullscreen = wantFullscreen;
+
+  const DWORD clipFlag = (!app->isDirectStream) ? WS_CLIPCHILDREN : 0;
+  if (wantFullscreen) {
+    GetWindowPlacement(app->mainHwnd, &app->savedPlacement);
+    HMONITOR hMon = MonitorFromWindow(app->mainHwnd, MONITOR_DEFAULTTONEAREST);
+    MONITORINFO mi{sizeof(mi)};
+    GetMonitorInfoW(hMon, &mi);
+    LONG style = GetWindowLongW(app->mainHwnd, GWL_STYLE);
+    SetWindowLongW(app->mainHwnd, GWL_STYLE, (style & ~WS_OVERLAPPEDWINDOW) | WS_POPUP | clipFlag);
+    SetWindowPos(
+        app->mainHwnd,
+        HWND_TOP,
+        mi.rcMonitor.left,
+        mi.rcMonitor.top,
+        mi.rcMonitor.right - mi.rcMonitor.left,
+        mi.rcMonitor.bottom - mi.rcMonitor.top,
+        SWP_FRAMECHANGED);
+  } else {
+    LONG style = GetWindowLongW(app->mainHwnd, GWL_STYLE);
+    SetWindowLongW(app->mainHwnd, GWL_STYLE, (style & ~WS_POPUP) | WS_OVERLAPPEDWINDOW | clipFlag);
+    SetWindowPlacement(app->mainHwnd, &app->savedPlacement);
+    SetWindowPos(app->mainHwnd, nullptr, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_FRAMECHANGED);
+    int aw = 0, ah = 0;
+    if (resolveLockedWindowAspect(app, aw, ah)) {
+      snapWindowToFixedAspect(app, aw, ah);
+    }
+  }
+
+  RECT rc{};
+  GetClientRect(app->mainHwnd, &rc);
+  int cw = rc.right - rc.left;
+  int ch = rc.bottom - rc.top;
+  if (app->isDirectStream) {
+    KillTimer(app->mainHwnd, kTimerResizeDebounce);
+    app->directStream.setFullscreen(wantFullscreen);
+    app->directStream.onWindowResized(cw, ch, true);
+  } else {
+    syncRdpViewport(app);
+    if (app->cfg.width == 0 && app->cfg.height == 0 && app->cfg.dynamicResolution && app->isConnected) {
+      SetTimer(app->mainHwnd, kTimerResizeDebounce, 250, nullptr);
+    }
+  }
+  persistViewerConfigToDesktop(app);
+  syncInterceptAndHud(app);
+  refreshHudState(app);
+  if (app->isDirectStream) {
+    ::SetFocus(app->mainHwnd);
+  } else {
+    app->rdp.focusControl();
+  }
+  syncInterceptAndHud(app);
+  app->hud.syncZOrder(true);
+}
+
+void fitAndMoveFloatingWindow(ViewerApp* app, int aspectW, int aspectH, bool keepCenter) {
+  if (!app || !app->mainHwnd || !app->isFloating) return;
+  if (aspectW <= 0 || aspectH <= 0) {
+    aspectW = 16;
+    aspectH = 9;
+  }
+  HMONITOR hMon = MonitorFromWindow(app->mainHwnd, MONITOR_DEFAULTTONEAREST);
+  MONITORINFO mi{sizeof(mi)};
+  RECT workRc{0, 0, GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN)};
+  if (GetMonitorInfoW(hMon, &mi)) {
+    workRc = mi.rcWork;
+  }
+  const int workX = static_cast<int>(workRc.left);
+  const int workY = static_cast<int>(workRc.top);
+  const int workW = std::max<int>(320, static_cast<int>(workRc.right - workRc.left));
+  const int workH = std::max<int>(240, static_cast<int>(workRc.bottom - workRc.top));
+  const int dpi = queryDpiForWindow(app->mainHwnd);
+
+  int targetW = 320;
+  int targetH = 180;
+  stream::computeFloatingWindowSize(workW, workH, dpi, aspectW, aspectH, app->isFloatingLarge, targetW, targetH);
+
+  const int marginPx = MulDiv(12, dpi, 96);
+  const int snapPx = keepCenter ? MulDiv(18, dpi, 96) : 0;
+  int desiredX = workX + workW - targetW - marginPx;
+  int desiredY = workY + workH - targetH - marginPx;
+  RECT wr{};
+  if (keepCenter && GetWindowRect(app->mainHwnd, &wr)) {
+    const int cx = (wr.left + wr.right) / 2;
+    const int cy = (wr.top + wr.bottom) / 2;
+    desiredX = cx - targetW / 2;
+    desiredY = cy - targetH / 2;
+  }
+
+  int nextX = desiredX;
+  int nextY = desiredY;
+  const stream::FloatingDockEdge dockEdge = app->hud.floatingDockEdge();
+  if (dockEdge != stream::FloatingDockEdge::NONE) {
+    const int peekW = stream::computeFloatingDockPeekWidthPx(dpi);
+    nextX = stream::computeFloatingDockedX(dockEdge, targetW, workX, workW, peekW);
+    int curY = desiredY;
+    if (GetWindowRect(app->mainHwnd, &wr)) {
+      curY = wr.top;
+    }
+    int unusedX = 0;
+    stream::clampFloatingPosition(workX + marginPx, curY, targetW, targetH, workX, workY, workW, workH, marginPx, 0, unusedX, nextY);
+  } else {
+    stream::clampFloatingPosition(desiredX, desiredY, targetW, targetH, workX, workY, workW, workH, marginPx, snapPx, nextX, nextY);
+  }
+
+  SetWindowPos(app->mainHwnd, HWND_TOPMOST, nextX, nextY, targetW, targetH, SWP_NOACTIVATE | SWP_FRAMECHANGED);
+  if (app->isDirectStream) {
+    KillTimer(app->mainHwnd, kTimerResizeDebounce);
+    app->directStream.setFullscreen(false);
+    app->directStream.onWindowResized(targetW, targetH, false);
+  } else {
+    syncRdpViewport(app);
+  }
+  app->hud.reposition();
+}
+
+void applyFloatingMode(ViewerApp* app, bool wantFloating) {
+  if (!app || !app->mainHwnd || app->isFloating == wantFloating) return;
+  if (wantFloating) {
+    app->hud.closePanel();
+    if (app->isDirectStream) {
+      app->directStream.releaseAllHeldKeys();
+    } else {
+      releaseRemoteModifiersOnTempSuspend(app);
+    }
+    KillTimer(app->mainHwnd, kTimerResizeDebounce);
+
+    app->preFloatingFullscreen = app->isFullscreen;
+    if (!app->preFloatingFullscreen) {
+      app->preFloatingPlacement.length = sizeof(WINDOWPLACEMENT);
+      GetWindowPlacement(app->mainHwnd, &app->preFloatingPlacement);
+    }
+    if (IsZoomed(app->mainHwnd) || IsIconic(app->mainHwnd)) {
+      ShowWindow(app->mainHwnd, SW_RESTORE);
+    }
+    app->isFullscreen = false;
+    app->isFloatingLarge = false;
+    app->isFloating = true;
+    app->hud.resetFloatingDockState();
+
+    if (!app->isDirectStream) {
+      app->rdp.setSmartSizing(true);
+    }
+    const DWORD clipFlag = (!app->isDirectStream) ? WS_CLIPCHILDREN : 0;
+    LONG style = GetWindowLongW(app->mainHwnd, GWL_STYLE);
+    SetWindowLongW(app->mainHwnd, GWL_STYLE, (style & ~WS_OVERLAPPEDWINDOW) | WS_POPUP | clipFlag);
+    setWindowCornerPreference(app->mainHwnd, true);
+
+    int aw = 16;
+    int ah = 9;
+    resolveLockedWindowAspect(app, aw, ah);
+    fitAndMoveFloatingWindow(app, aw, ah, false);
+
+    syncInterceptAndHud(app);
+    refreshHudState(app);
+    app->hud.syncVisibility();
+    app->hud.syncZOrder(true);
+    return;
+  }
+
+  app->isFloating = false;
+  app->hud.resetFloatingDockState();
+  setWindowCornerPreference(app->mainHwnd, false);
+  if (app->preFloatingFullscreen) {
+    WINDOWPLACEMENT origSaved = app->savedPlacement;
+    SetWindowPos(app->mainHwnd, HWND_NOTOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+    if (!app->isDirectStream) {
+      app->rdp.setSmartSizing(stream::shouldUseRdpSmartSizing(app->cfg.width, app->cfg.height, app->cfg.dynamicResolution));
+    }
+    applyFullscreenMode(app, true);
+    app->savedPlacement = origSaved;
+    app->hud.syncVisibility();
+    app->hud.syncZOrder(true);
+    return;
+  }
+
+  const DWORD clipFlag = (!app->isDirectStream) ? WS_CLIPCHILDREN : 0;
+  LONG style = GetWindowLongW(app->mainHwnd, GWL_STYLE);
+  SetWindowLongW(app->mainHwnd, GWL_STYLE, (style & ~WS_POPUP) | WS_OVERLAPPEDWINDOW | clipFlag);
+  SetWindowPos(app->mainHwnd, HWND_NOTOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_FRAMECHANGED);
+  if (app->preFloatingPlacement.length == sizeof(WINDOWPLACEMENT)) {
+    SetWindowPlacement(app->mainHwnd, &app->preFloatingPlacement);
+  }
+  int aw = 0;
+  int ah = 0;
+  if (resolveLockedWindowAspect(app, aw, ah)) {
+    snapWindowToFixedAspect(app, aw, ah);
+  }
+
+  RECT rc{};
+  GetClientRect(app->mainHwnd, &rc);
+  const int cw = std::max<int>(1, rc.right - rc.left);
+  const int ch = std::max<int>(1, rc.bottom - rc.top);
+  if (app->isDirectStream) {
+    KillTimer(app->mainHwnd, kTimerResizeDebounce);
+    app->directStream.onWindowResized(cw, ch, IsZoomed(app->mainHwnd) != FALSE);
+    if (app->cfg.width == 0 && app->cfg.height == 0 && app->cfg.dynamicResolution && app->isConnected) {
+      app->directStream.syncWindowResolutionIfDynamic();
+    }
+    ::SetFocus(app->mainHwnd);
+  } else {
+    app->rdp.setSmartSizing(stream::shouldUseRdpSmartSizing(app->cfg.width, app->cfg.height, app->cfg.dynamicResolution));
+    syncRdpViewport(app);
+    if (app->cfg.width == 0 && app->cfg.height == 0 && app->cfg.dynamicResolution && app->isConnected) {
+      SetTimer(app->mainHwnd, kTimerResizeDebounce, 250, nullptr);
+    }
+    app->rdp.focusControl();
+  }
+  syncInterceptAndHud(app);
+  refreshHudState(app);
+  app->hud.syncVisibility();
+  app->hud.syncZOrder(true);
+}
+
+void toggleFloatingWindowSize(ViewerApp* app) {
+  if (!app || !app->mainHwnd || !app->isFloating) return;
+  app->hud.resetFloatingDockState();
+  app->isFloatingLarge = !app->isFloatingLarge;
+  int aw = 16;
+  int ah = 9;
+  resolveLockedWindowAspect(app, aw, ah);
+  fitAndMoveFloatingWindow(app, aw, ah, true);
+  refreshHudState(app);
+  app->hud.syncZOrder(true);
+}
+
+void applyRequestedDisplay(ViewerApp* app, int width, int height, int scalePercent) {
+  if (!app) return;
+  app->cfg.width = width;
+  app->cfg.height = height;
+  if (width == 0 && height == 0) {
+    app->cfg.dynamicResolution = true;
+  }
+  app->cfg.scalePercent = scalePercent;
+
+  if (app->isDirectStream) {
+    app->directStream.updateDisplaySettings(width, height, scalePercent);
+    if (app->isFloating) {
+      int aw = width;
+      int ah = height;
+      if (aw <= 0 || ah <= 0) resolveLockedWindowAspect(app, aw, ah);
+      fitAndMoveFloatingWindow(app, aw, ah, true);
+    } else if (width > 0 && height > 0) {
+      snapWindowToFixedAspect(app, width, height);
+    }
+    persistViewerConfigToDesktop(app);
+    refreshHudState(app);
+    return;
+  }
+
+  const bool wantSmartSizing =
+      app->isFloating || stream::shouldUseRdpSmartSizing(width, height, app->cfg.dynamicResolution);
+  app->rdp.setDisplayPreferences(width, height, scalePercent, app->cfg.dynamicResolution);
+  app->rdp.setSmartSizing(wantSmartSizing);
+
+  uint32_t targetW = static_cast<uint32_t>(width);
+  uint32_t targetH = static_cast<uint32_t>(height);
+  if (width <= 0 || height <= 0) {
+    if (app->isFloating) {
+      targetW = static_cast<uint32_t>(std::max<int>(640, app->rdp.currentWidth()));
+      targetH = static_cast<uint32_t>(std::max<int>(480, app->rdp.currentHeight()));
+    } else {
+      RECT rc{};
+      GetClientRect(app->mainHwnd, &rc);
+      targetW = static_cast<uint32_t>(std::max<int>(640, rc.right - rc.left));
+      targetH = static_cast<uint32_t>(std::max<int>(480, rc.bottom - rc.top));
+    }
+  }
+  uint32_t effScale = (scalePercent >= 100) ? static_cast<uint32_t>(scalePercent) : 100u;
+
+  if (app->isConnected) {
+    if (!app->rdp.updateDisplaySettings(targetW, targetH, effScale, 100)) {
+      app->rdp.reconnect(targetW, targetH);
+    }
+  }
+  if (app->isFloating) {
+    int aw = width;
+    int ah = height;
+    if (aw <= 0 || ah <= 0) resolveLockedWindowAspect(app, aw, ah);
+    fitAndMoveFloatingWindow(app, aw, ah, true);
+  } else if (width > 0 && height > 0) {
+    snapWindowToFixedAspect(app, width, height);
+  }
+  syncRdpViewport(app);
+  persistViewerConfigToDesktop(app);
+  refreshHudState(app);
+}
+
+void applyToggleOrientation(ViewerApp* app) {
+  if (!app || !app->mainHwnd) return;
+  const int curStreamW = app->isDirectStream ? app->directStream.currentWidth() : app->rdp.currentWidth();
+  const int curStreamH = app->isDirectStream ? app->directStream.currentHeight() : app->rdp.currentHeight();
+  int curW = (curStreamW > 0) ? curStreamW : app->cfg.width;
+  int curH = (curStreamH > 0) ? curStreamH : app->cfg.height;
+  if (curW <= 0 || curH <= 0) {
+    RECT cr{};
+    if (GetClientRect(app->mainHwnd, &cr)) {
+      curW = std::max<int>(640, cr.right - cr.left);
+      curH = std::max<int>(480, cr.bottom - cr.top);
+    } else {
+      curW = 1920;
+      curH = 1080;
+    }
+  }
+  const bool wantPortrait = !(curH > curW);
+  int nextW = curW;
+  int nextH = curH;
+  stream::computeRotatedStreamDimensions(curW, curH, wantPortrait, nextW, nextH);
+
+  if ((app->cfg.width > 0 && app->cfg.height > 0) || app->isFullscreen || app->isFloating) {
+    applyRequestedDisplay(app, nextW, nextH, app->cfg.scalePercent);
+    return;
+  }
+
+  if (IsZoomed(app->mainHwnd)) {
+    ShowWindow(app->mainHwnd, SW_RESTORE);
+  }
+  RECT wr{}, cr{};
+  if (!GetWindowRect(app->mainHwnd, &wr) || !GetClientRect(app->mainHwnd, &cr)) {
+    applyRequestedDisplay(app, nextW, nextH, app->cfg.scalePercent);
+    return;
+  }
+  const int frameW = std::max<int>(0, (wr.right - wr.left) - (cr.right - cr.left));
+  const int frameH = std::max<int>(0, (wr.bottom - wr.top) - (cr.bottom - cr.top));
+  const int curCW = std::max<int>(1, cr.right - cr.left);
+  const int curCH = std::max<int>(1, cr.bottom - cr.top);
+
+  HMONITOR hMon = MonitorFromWindow(app->mainHwnd, MONITOR_DEFAULTTONEAREST);
+  MONITORINFO mi{sizeof(mi)};
+  RECT workRc{0, 0, GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN)};
+  if (GetMonitorInfoW(hMon, &mi)) {
+    workRc = mi.rcWork;
+  }
+  const int maxClientW = std::max<int>(320, static_cast<int>(workRc.right - workRc.left) - frameW);
+  const int maxClientH = std::max<int>(240, static_cast<int>(workRc.bottom - workRc.top) - frameH);
+
+  int aspectW = nextW;
+  int aspectH = nextH;
+  if ((curCH > curCW) == wantPortrait && curCW != curCH) {
+    aspectW = curCH;
+    aspectH = curCW;
+  }
+  const double ratio = static_cast<double>(aspectW) / static_cast<double>(aspectH);
+  const int desiredCW = static_cast<int>(std::lround(std::sqrt(static_cast<double>(curCW) * curCH * ratio)));
+  int nextCW = curCW;
+  int nextCH = curCH;
+  stream::fitClientSizeToAspectInBounds(desiredCW, 0, aspectW, aspectH, maxClientW, maxClientH, nextCW, nextCH);
+
+  const int nextWinW = nextCW + frameW;
+  const int nextWinH = nextCH + frameH;
+  const int cx = (wr.left + wr.right) / 2;
+  const int cy = (wr.top + wr.bottom) / 2;
+  const int minX = static_cast<int>(workRc.left);
+  const int minY = static_cast<int>(workRc.top);
+  const int maxX = std::max<int>(minX, static_cast<int>(workRc.right) - nextWinW);
+  const int maxY = std::max<int>(minY, static_cast<int>(workRc.bottom) - nextWinH);
+  const int nextX = std::clamp(cx - nextWinW / 2, minX, maxX);
+  const int nextY = std::clamp(cy - nextWinH / 2, minY, maxY);
+  SetWindowPos(app->mainHwnd, nullptr, nextX, nextY, nextWinW, nextWinH, SWP_NOZORDER | SWP_NOACTIVATE);
+
+  if (app->isDirectStream) {
+    KillTimer(app->mainHwnd, kTimerResizeDebounce);
+    app->directStream.onWindowResized(nextCW, nextCH, false);
+    if (app->isConnected) {
+      app->directStream.syncWindowResolutionIfDynamic();
+    }
+  } else {
+    syncRdpViewport(app);
+    if (app->isConnected) {
+      const uint32_t effScale = (app->cfg.scalePercent >= 100) ? static_cast<uint32_t>(app->cfg.scalePercent) : 100u;
+      app->rdp.updateDisplaySettings(
+          static_cast<uint32_t>(std::max<int>(640, nextCW)),
+          static_cast<uint32_t>(std::max<int>(480, nextCH)),
+          effScale,
+          100);
+    }
+  }
+  refreshHudState(app);
+}
+
+LRESULT CALLBACK mainWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
+  ViewerApp* app = g_app;
+  if (app && app->isDirectStream) {
+    LRESULT dsRes = 0;
+    if (app->directStream.handleWindowMessage(hwnd, msg, wp, lp, dsRes, app->hud.isPanelOpen() || app->isHostUpdating || app->isFloating)) {
+      return dsRes;
+    }
+  } else if (app && app->rdp.isUpscaling()) {
+    LRESULT rdpRes = 0;
+    if (app->rdp.handleUpscaleWindowMessage(hwnd, msg, wp, lp, rdpRes, app->hud.isPanelOpen() || app->isHostUpdating || app->isFloating)) {
+      return rdpRes;
+    }
+  }
+  switch (msg) {
+    case WM_ERASEBKGND:
+      if (app && app->isDirectStream) {
+        return 1;
+      }
+      return DefWindowProcW(hwnd, msg, wp, lp);
+
+    case WM_PAINT:
+      if (app && app->isDirectStream) {
+        ValidateRect(hwnd, nullptr);
+        app->directStream.onPaint();
+        return 0;
+      }
+      return DefWindowProcW(hwnd, msg, wp, lp);
+
+    case WM_SIZE:
+      if (app) {
+        if (wp == SIZE_MINIMIZED) {
+          KillTimer(hwnd, kTimerResizeDebounce);
+          if (app->isDirectStream) app->directStream.onFocusChanged(false);
+          else app->rdp.syncUpscaleVisibility(false);
+          app->hud.closePanel();
+          app->hud.syncVisibility();
+          syncInterceptAndHud(app);
+        } else {
+          int w = LOWORD(lp);
+          int h = HIWORD(lp);
+          if (app->isDirectStream) {
+            const bool maximizedNow = (wp == SIZE_MAXIMIZED);
+            app->directStream.onWindowResized(w, h, maximizedNow);
+            if (maximizedNow || app->isFloating) {
+              KillTimer(hwnd, kTimerResizeDebounce);
+            } else if (app->cfg.width == 0 && app->cfg.height == 0 && app->cfg.dynamicResolution && app->isConnected) {
+              SetTimer(hwnd, kTimerResizeDebounce, 260, nullptr);
+            }
+          } else {
+            syncRdpViewport(app);
+            if (!app->isFloating && app->cfg.width == 0 && app->cfg.height == 0 && app->cfg.dynamicResolution && app->isConnected) {
+              SetTimer(hwnd, kTimerResizeDebounce, 350, nullptr);
+            }
+          }
+          app->hud.reposition();
+          app->hud.syncVisibility();
+          syncInterceptAndHud(app);
+        }
+      }
+      return 0;
+
+    case WM_ACTIVATE:
+      if (app) {
+        if (LOWORD(wp) == WA_INACTIVE) {
+          HWND nextHwnd = reinterpret_cast<HWND>(lp);
+          if (app->tempInterceptSuspended && !isInternalHudWindow(app, nextHwnd)) {
+            app->suspendedLostFocus = true;
+          }
+          if (app->isDirectStream) app->directStream.onFocusChanged(false);
+          else app->rdp.notifyUpscaleFocusLost();
+          syncInterceptAndHud(app);
+          app->hud.syncZOrder(true);
+          if (!isInternalHudWindow(app, nextHwnd)) {
+            PostMessageW(hwnd, kMsgResyncIntercept, 0, 0);
+          }
+        } else {
+          if (app->tempInterceptSuspended && app->suspendedLostFocus && !app->hud.isPanelOpen()) {
+            setTempInterceptSuspended(app, false, "wm_activate");
+          }
+          if (!app->isFloating && !app->hud.isPanelOpen() && !app->isHostUpdating && !app->isReconnecting) {
+            if (app->isDirectStream) ::SetFocus(hwnd);
+            else app->rdp.focusControl();
+          }
+          app->rdp.syncUpscalePlacement();
+          syncInterceptAndHud(app);
+          app->hud.syncZOrder(true);
+          PostMessageW(hwnd, kMsgResyncIntercept, 1, 0);
+        }
+      }
+      return 0;
+
+    case WM_ACTIVATEAPP:
+      if (app) {
+        if (wp == FALSE) {
+          if (app->tempInterceptSuspended) {
+            app->suspendedLostFocus = true;
+          }
+          if (app->isDirectStream) {
+            app->directStream.onFocusChanged(false);
+          } else {
+            app->rdp.notifyUpscaleFocusLost();
+          }
+        } else if (app->tempInterceptSuspended && app->suspendedLostFocus && !app->hud.isPanelOpen()) {
+          setTempInterceptSuspended(app, false, "wm_activateapp");
+        }
+        syncInterceptAndHud(app);
+        app->hud.syncZOrder(true);
+        if (wp != FALSE) {
+          PostMessageW(hwnd, kMsgResyncIntercept, 1, 0);
+        } else {
+          PostMessageW(hwnd, kMsgResyncIntercept, 0, 0);
+        }
+      }
+      return 0;
+
+    case WM_SETFOCUS:
+      if (app) {
+        if (app->tempInterceptSuspended && app->suspendedLostFocus && !app->hud.isPanelOpen()) {
+          setTempInterceptSuspended(app, false, "wm_setfocus");
+        }
+        if (!app->isFloating && !app->hud.isPanelOpen() && !app->isHostUpdating && !app->isReconnecting) {
+          if (app->isDirectStream) app->directStream.onFocusChanged(true);
+          else app->rdp.focusControl();
+        }
+        syncInterceptAndHud(app);
+        app->hud.syncZOrder();
+      }
+      return 0;
+
+    case WM_KILLFOCUS:
+      if (app) {
+        HWND nextFocus = reinterpret_cast<HWND>(wp);
+        if (!nextFocus || (nextFocus != hwnd && !IsChild(hwnd, nextFocus))) {
+          if (app->tempInterceptSuspended && !isInternalHudWindow(app, nextFocus)) {
+            app->suspendedLostFocus = true;
+          }
+          if (app->isDirectStream) app->directStream.onFocusChanged(false);
+          else app->rdp.notifyUpscaleFocusLost();
+          syncInterceptAndHud(app);
+          if (!isInternalHudWindow(app, nextFocus)) {
+            app->hud.syncZOrder(true);
+          }
+        } else if (!app->isDirectStream && nextFocus && IsChild(hwnd, nextFocus)) {
+          // Ensure our WH_KEYBOARD_LL stays ahead of MsTscAx after IHWindowClass focus acquisition.
+          PostMessageW(hwnd, kMsgResyncIntercept, 1, 0);
+        }
+      }
+      return 0;
+
+    case WM_SIZING:
+      if (app && !app->isFullscreen && !IsZoomed(hwnd)) {
+        int aspectW = 0, aspectH = 0;
+        if (resolveLockedWindowAspect(app, aspectW, aspectH)) {
+          RECT* dragRc = reinterpret_cast<RECT*>(lp);
+          RECT wr{}, cr{};
+          if (dragRc && GetWindowRect(hwnd, &wr) && GetClientRect(hwnd, &cr)) {
+            const int frameW = std::max<int>(0, (wr.right - wr.left) - (cr.right - cr.left));
+            const int frameH = std::max<int>(0, (wr.bottom - wr.top) - (cr.bottom - cr.top));
+            HMONITOR hMon = MonitorFromRect(dragRc, MONITOR_DEFAULTTONEAREST);
+            MONITORINFO mi{sizeof(mi)};
+            int maxWorkW = 0, maxWorkH = 0;
+            if (GetMonitorInfoW(hMon, &mi)) {
+              maxWorkW = mi.rcWork.right - mi.rcWork.left;
+              maxWorkH = mi.rcWork.bottom - mi.rcWork.top;
+            }
+            stream::adjustWindowRectForAspectRatio(
+                static_cast<int>(wp),
+                dragRc->left, dragRc->top, dragRc->right, dragRc->bottom,
+                aspectW, aspectH,
+                frameW, frameH,
+                app->sizingStartCW > 0 ? app->sizingStartCW : (cr.right - cr.left),
+                app->sizingStartCH > 0 ? app->sizingStartCH : (cr.bottom - cr.top),
+                app->sizingCornerWidthDrives,
+                maxWorkW, maxWorkH);
+            return TRUE;
+          }
+        }
+      }
+      return DefWindowProcW(hwnd, msg, wp, lp);
+
+    case WM_ENABLE:
+    case WM_ENTERMENULOOP:
+    case WM_EXITMENULOOP:
+    case WM_ENTERSIZEMOVE:
+    case WM_EXITSIZEMOVE:
+      if (msg == WM_ENTERMENULOOP) {
+        logViewer("[wnd] WM_ENTERMENULOOP isPopup=%d", static_cast<int>(wp));
+      }
+      if (msg == WM_ENTERSIZEMOVE && app) {
+        RECT cr{};
+        if (GetClientRect(hwnd, &cr)) {
+          app->sizingStartCW = std::max<int>(1, cr.right - cr.left);
+          app->sizingStartCH = std::max<int>(1, cr.bottom - cr.top);
+        }
+        app->sizingCornerWidthDrives = -1;
+      }
+      if (msg == WM_EXITSIZEMOVE && app) {
+        app->sizingStartCW = 0;
+        app->sizingStartCH = 0;
+        app->sizingCornerWidthDrives = -1;
+        if (!app->isFloating && app->isDirectStream && app->isConnected &&
+            app->cfg.width == 0 && app->cfg.height == 0 && app->cfg.dynamicResolution) {
+          KillTimer(hwnd, kTimerResizeDebounce);
+          app->directStream.syncWindowResolutionIfDynamic();
+        }
+      }
+      if (app) {
+        syncInterceptAndHud(app);
+      }
+      return DefWindowProcW(hwnd, msg, wp, lp);
+
+    case WM_SYSCOMMAND:
+      if ((wp & 0xFFF0) == SC_KEYMENU && lp == 0 && app &&
+          (app->interceptor.isActive() || app->tempInterceptSuspended)) {
+        logViewer("[wnd] suppress SC_KEYMENU wp=0x%llX", static_cast<unsigned long long>(wp));
+        return 0;
+      }
+      return DefWindowProcW(hwnd, msg, wp, lp);
+
+    case WM_MOVE:
+      if (app) {
+        if (!app->isDirectStream) app->rdp.syncUpscalePlacement();
+        app->hud.reposition();
+      }
+      return 0;
+
+    case WM_WINDOWPOSCHANGED:
+      if (app) {
+        if (!app->isDirectStream) app->rdp.syncUpscalePlacement();
+        app->hud.reposition();
+      }
+      return DefWindowProcW(hwnd, msg, wp, lp);
+
+    case WM_SHOWWINDOW:
+      if (app) {
+        if (!app->isDirectStream) app->rdp.syncUpscaleVisibility(wp != FALSE);
+        app->hud.setOwnerVisible(wp != FALSE);
+      }
+      break;
+
+    case WM_TIMER:
+      if (app) {
+        if (wp == kTimerThumbnail) {
+          if (!app->isDirectStream && app->isConnected && !app->isFloating) {
+            const auto thumbnail = app->rdp.captureThumbnailBase64();
+            if (!thumbnail.empty()) app->ctrl.sendLine("{\"cmd\":\"session_thumbnail\",\"pixels\":\"" + thumbnail + "\"}");
+          }
+        } else if (wp == kTimerResizeDebounce) {
+          KillTimer(hwnd, kTimerResizeDebounce);
+          if (!app->isFloating && app->cfg.width == 0 && app->cfg.height == 0 && app->cfg.dynamicResolution && app->isConnected) {
+            if (app->isDirectStream) {
+              app->directStream.syncWindowResolutionIfDynamic();
+            } else {
+              RECT rc{};
+              GetClientRect(hwnd, &rc);
+              int w = std::max<int>(640, rc.right - rc.left);
+              int h = std::max<int>(480, rc.bottom - rc.top);
+              uint32_t effScale = (app->cfg.scalePercent >= 100) ? static_cast<uint32_t>(app->cfg.scalePercent) : 100u;
+              app->rdp.updateDisplaySettings(static_cast<uint32_t>(w), static_cast<uint32_t>(h), effScale, 100);
+              refreshHudState(app);
+            }
+          }
+        } else if (wp == kTimerPostLoginSync) {
+          KillTimer(hwnd, kTimerPostLoginSync);
+          if (app->isConnected) {
+            uint32_t targetW = static_cast<uint32_t>(app->rdp.currentWidth());
+            uint32_t targetH = static_cast<uint32_t>(app->rdp.currentHeight());
+            if (app->cfg.width > 0 && app->cfg.height > 0) {
+              targetW = static_cast<uint32_t>(app->cfg.width);
+              targetH = static_cast<uint32_t>(app->cfg.height);
+            } else if (!app->isFloating && app->cfg.dynamicResolution) {
+              RECT rc{};
+              GetClientRect(hwnd, &rc);
+              targetW = static_cast<uint32_t>(std::max<int>(640, rc.right - rc.left));
+              targetH = static_cast<uint32_t>(std::max<int>(480, rc.bottom - rc.top));
+            }
+            uint32_t effScale = (app->cfg.scalePercent >= 100) ? static_cast<uint32_t>(app->cfg.scalePercent) : 100u;
+            app->rdp.updateDisplaySettings(targetW, targetH, effScale, 100);
+            app->rdp.setSmartSizing(app->isFloating || stream::shouldUseRdpSmartSizing(app->cfg.width, app->cfg.height, app->cfg.dynamicResolution));
+            syncRdpViewport(app);
+            syncInterceptAndHud(app);
+            if (!app->isDirectStream) {
+              app->interceptor.promoteHookToFront();
+            }
+            refreshHudState(app);
+          }
+        } else if (wp == kTimerFocusGuard) {
+          if (app->tempInterceptSuspended) {
+            HWND fg = GetForegroundWindow();
+            if (!isInternalHudWindow(app, fg)) {
+              app->suspendedLostFocus = true;
+            } else if (app->suspendedLostFocus && !app->hud.isPanelOpen() &&
+                       ShortcutInterceptor::isWindowFocusEligible(app->mainHwnd, app->isConnected, false, nullptr)) {
+              setTempInterceptSuspended(app, false, "focus_guard");
+            }
+          }
+          syncInterceptAndHud(app);
+          if ((app->isHostUpdating || app->isReconnecting || (!app->isConnected && app->isConnecting)) &&
+              app->hostUpdatingStartedTick > 0) {
+            int nextSec = static_cast<int>((GetTickCount64() - app->hostUpdatingStartedTick) / 1000ULL);
+            if (nextSec > app->hostUpdatingWaitSec) {
+              app->hostUpdatingWaitSec = nextSec;
+              refreshHudState(app);
+            }
+          }
+          app->hud.syncZOrder();
+          app->hud.tickElapsed();
+        } else if (wp == kTimerStreamAutoRecover) {
+          if (app && !app->userClosed && !app->isSessionEnded && app->isReconnecting && !app->isHostUpdating && !app->isConnected) {
+            app->ctrl.sendRetryReconnect();
+          } else {
+            KillTimer(hwnd, kTimerStreamAutoRecover);
+          }
+        } else if (wp == kTimerRdpAutoRecover) {
+          KillTimer(hwnd, kTimerRdpAutoRecover);
+          if (app && !app->isDirectStream && !app->userClosed && !app->isSessionEnded && !app->rdp.isConnected()) {
+            app->isConnecting = true;
+            refreshHudState(app);
+            app->rdp.reconnectTarget(
+                app->cfg.host,
+                app->cfg.port,
+                static_cast<uint32_t>(app->rdp.currentWidth()),
+                static_cast<uint32_t>(app->rdp.currentHeight()));
+          }
+        } else if (wp == kTimerResizeNoticeClear) {
+          KillTimer(hwnd, kTimerResizeNoticeClear);
+          bool cleared = false;
+          if (app->isAdaptingResolution) {
+            app->isAdaptingResolution = false;
+            if (app->statusNotice.rfind("正在适配分辨率", 0) == 0) {
+              app->statusNotice.clear();
+            }
+            cleared = true;
+          }
+          if (app->transientNoticeActive) {
+            app->transientNoticeActive = false;
+            if (!app->isHostUpdating && !app->isReconnecting && !app->isSessionEnded && !app->statusNotice.empty()) {
+              app->statusNotice.clear();
+              cleared = true;
+            }
+          }
+          if (cleared) {
+            refreshHudState(app);
+          }
+        }
+      }
+      return 0;
+
+    case kMsgHookScanCode:
+      if (app) {
+        UINT vk = 0;
+        LONG sc = 0;
+        bool isUp = false;
+        bool altDown = false;
+        beyondbridge_viewer::ShortcutInterceptor::unpackForwardParams(wp, lp, vk, sc, isUp, altDown);
+        if (app->isDirectStream) {
+          app->directStream.onHookScanCode(
+              static_cast<uint16_t>(sc & 0xFF),
+              (sc & 0x100) != 0,
+              !isUp);
+        } else {
+          app->rdp.sendHookKey(vk, sc, isUp, altDown);
+        }
+      }
+      return 0;
+
+    case kMsgToggleFullscreen:
+      if (app) {
+        applyFullscreenMode(app, !app->isFullscreen);
+      }
+      return 0;
+
+    case kMsgOpenHudPanel:
+      if (app) {
+        app->hud.openControlPanel();
+        if (app->isDirectStream) {
+          app->directStream.releaseAllHeldKeys();
+        } else {
+          app->rdp.focusHostWindow();
+        }
+        syncInterceptAndHud(app);
+        app->hud.syncZOrder();
+      }
+      return 0;
+
+    case kMsgResyncIntercept:
+      if (app) {
+        syncInterceptAndHud(app);
+        if (wp != 0) {
+          app->interceptor.promoteHookToFront();
+        }
+        app->hud.syncZOrder();
+      }
+      return 0;
+
+    case kMsgToggleTempIntercept:
+      if (app) {
+        if (wp == 1) {
+          setTempInterceptSuspended(app, false, "canvas_click");
+        } else {
+          setTempInterceptSuspended(app, !app->tempInterceptSuspended, "ctrl_alt_chord");
+        }
+      }
+      return 0;
+
+    case kMsgStreamEvent:
+      if (app) {
+        std::vector<StreamUiEvent> evs;
+        {
+          std::lock_guard<std::mutex> lk(app->streamEvMu);
+          evs.swap(app->pendingStreamEvs);
+        }
+        for (const auto& ev : evs) {
+          switch (ev.kind) {
+            case StreamUiEvent::Kind::CONNECTED: {
+              clearHostUpdatingState(app);
+              clearSessionEndedState(app);
+              app->isConnecting = false;
+              app->isConnected = true;
+              app->isAdaptingResolution = false;
+              KillTimer(hwnd, kTimerResizeNoticeClear);
+              app->transientNoticeActive = false;
+              app->statusNotice.clear();
+              if (!app->isFloating) {
+                app->directStream.syncWindowResolutionIfDynamic();
+                int aw = 0, ah = 0;
+                if (resolveLockedWindowAspect(app, aw, ah)) {
+                  snapWindowToFixedAspect(app, aw, ah);
+                }
+              } else {
+                int aw = 16, ah = 9;
+                if (resolveLockedWindowAspect(app, aw, ah)) {
+                  fitAndMoveFloatingWindow(app, aw, ah, true);
+                }
+              }
+              syncInterceptAndHud(app);
+              refreshHudState(app);
+              app->hud.updateStreamStats(0.0, 0.0, ev.codecTag, 0);
+              PostMessageW(hwnd, kMsgResyncIntercept, 0, 0);
+              break;
+            }
+            case StreamUiEvent::Kind::HOST_UPDATING: {
+              enterHostUpdatingState(app, 0, ev.message);
+              break;
+            }
+            case StreamUiEvent::Kind::SESSION_ENDED: {
+              enterSessionEndedState(app, ev.reason, ev.by, ev.message);
+              break;
+            }
+            case StreamUiEvent::Kind::RESIZING: {
+              app->isAdaptingResolution = true;
+              app->transientNoticeActive = false;
+              char buf[96];
+              std::snprintf(buf, sizeof(buf), "正在适配分辨率 %d×%d，画面将短暂刷新...", ev.width, ev.height);
+              app->statusNotice = buf;
+              SetTimer(hwnd, kTimerResizeNoticeClear, 8000, nullptr);
+              if (app->isFloating && ev.width > 0 && ev.height > 0) {
+                fitAndMoveFloatingWindow(app, ev.width, ev.height, true);
+              }
+              refreshHudState(app);
+              break;
+            }
+            case StreamUiEvent::Kind::STATS:
+              app->hud.updateStreamStats(ev.fps, ev.rxMbps, ev.codecTag, ev.retransTotal);
+              break;
+            case StreamUiEvent::Kind::DISCONNECTED:
+            case StreamUiEvent::Kind::FATAL_ERROR:
+              if (!app->userClosed && !app->isHostUpdating && !app->isSessionEnded) {
+                const std::string fallbackMsg = ev.message.empty()
+                    ? "网络波动，正在尝试恢复"
+                    : ev.message;
+                enterReconnectingState(app, fallbackMsg);
+              }
+              break;
+          }
+        }
+      }
+      return 0;
+
+    case kMsgCtrlUpdate:
+      if (app) {
+        std::vector<ControlMessage> batch;
+        {
+          std::lock_guard<std::mutex> lk(app->msgMu);
+          batch.swap(app->pendingMsgs);
+        }
+        for (const auto& m : batch) {
+          if (m.cmd == "stats") {
+            app->telemetry = m.telemetry;
+            if (m.telemetry.hasTheme) {
+              if (!m.telemetry.themeMode.empty()) {
+                app->cfg.themeMode = beyondbridge_viewer::normalizeViewerThemeMode(m.telemetry.themeMode);
+              }
+              const bool nextLight = m.telemetry.lightTheme;
+              if (nextLight != app->cfg.lightTheme) {
+                app->cfg.lightTheme = nextLight;
+                applyViewerWindowTheme(hwnd, nextLight);
+                app->hud.setLightTheme(nextLight);
+              }
+            }
+            if (m.telemetry.hasNetworkConfig) {
+              app->cfg.sessionProtocol = m.telemetry.sessionProtocol;
+              app->cfg.transportMode = m.telemetry.transportMode;
+            }
+            if (m.telemetry.hasAutoSwitchRelay) {
+              app->cfg.autoSwitchRelay = m.telemetry.autoSwitchRelay;
+            }
+            if (m.telemetry.hasAggressivePunch) {
+              app->cfg.aggressivePunch = m.telemetry.aggressivePunch;
+            }
+            if (!m.telemetry.tunnelServer.empty()) {
+              app->cfg.tunnelServer = m.telemetry.tunnelServer;
+            }
+            if (m.telemetry.tunnelPort > 0) {
+              app->cfg.tunnelPort = m.telemetry.tunnelPort;
+            }
+            if (!m.telemetry.tunnelRoom.empty()) {
+              app->cfg.tunnelRoom = m.telemetry.tunnelRoom;
+            }
+            app->cfg.hasTunnelToken = app->cfg.hasTunnelToken || m.telemetry.hasTunnelToken;
+            app->cfg.hasPassword = app->cfg.hasPassword || m.telemetry.hasPassword;
+            if (!m.telemetry.host.empty() && app->cfg.transportMode == "DIRECT_TCP") {
+              app->cfg.host = m.telemetry.host;
+            }
+            if (m.telemetry.port > 0 && app->cfg.transportMode == "DIRECT_TCP") {
+              app->cfg.port = m.telemetry.port;
+            }
+            if (m.telemetry.hasRelayPoolIds) {
+              app->cfg.relayPoolIds = m.telemetry.relayPoolIds;
+            }
+            if (m.telemetry.hasRelayPool) {
+              app->cfg.relayPool = m.telemetry.relayPool;
+            }
+            if (m.telemetry.hasPortForwards) {
+              app->cfg.portForwards = m.telemetry.portForwards;
+            }
+            if (m.telemetry.notice != app->lastTelemetryNotice) {
+              app->lastTelemetryNotice = m.telemetry.notice;
+              if (!m.telemetry.notice.empty() && !app->transientNoticeActive) {
+                const bool isLaunchNotice =
+                    (m.telemetry.notice == "已启动视频串流远控" || m.telemetry.notice == "已启动 RDP 远控");
+                const auto tone = beyondbridge_viewer::hud_fmt::classifyStatusNoticeTone(
+                    m.telemetry.notice, app->isAdaptingResolution, app->tempInterceptSuspended);
+                if (tone != beyondbridge_viewer::hud_fmt::HudNoticeTone::Info || !app->isConnected) {
+                  app->statusNotice = m.telemetry.notice;
+                } else if (!isLaunchNotice) {
+                  setTransientStatusNotice(app, m.telemetry.notice, 3500);
+                }
+              }
+            }
+            refreshHudState(app);
+          } else if (m.cmd == "route_switch_failed") {
+            setTransientStatusNotice(app, m.message.empty() ? "切换线路失败" : m.message, 5000);
+          } else if (m.cmd == "port_forwards_failed") {
+            setTransientStatusNotice(app, m.message.empty() ? "端口映射设置失败" : m.message, 5000);
+          } else if (m.cmd == "file_transfer_notice") {
+            if (!m.message.empty()) {
+              setTransientStatusNotice(app, m.message, 4500);
+            }
+          } else if (m.cmd == "host_updating") {
+            enterHostUpdatingState(app, m.waitSec, m.message);
+          } else if (m.cmd == "session_ended") {
+            enterSessionEndedState(app, m.sessionEndedReason, m.sessionEndedBy, m.message);
+          } else if (m.cmd == "reconnect" && !m.reconnectHost.empty() && m.reconnectPort > 0) {
+            const bool wasDisrupted = !app->isConnected || app->isHostUpdating || app->isReconnecting;
+            const uint64_t prevWaitTick = app->hostUpdatingStartedTick;
+            const int prevWaitSec = app->hostUpdatingWaitSec;
+            clearHostUpdatingState(app);
+            clearSessionEndedState(app);
+            app->transientNoticeActive = false;
+            app->cfg.host = m.reconnectHost;
+            app->cfg.port = m.reconnectPort;
+            KillTimer(hwnd, kTimerRdpAutoRecover);
+            app->rdpRecoverAttempts = 0;
+            if (wasDisrupted) {
+              app->hostUpdatingStartedTick = (prevWaitTick > 0) ? prevWaitTick : GetTickCount64();
+              const int elapsedNow =
+                  static_cast<int>((GetTickCount64() - app->hostUpdatingStartedTick) / 1000ULL);
+              app->hostUpdatingWaitSec = (std::max)(prevWaitSec, elapsedNow);
+            }
+            if (app->isDirectStream) {
+              if (wasDisrupted) {
+                app->isConnecting = true;
+                app->isReconnecting = true;
+                app->statusNotice = "被控端已重新上线，正在恢复画面...";
+                refreshHudState(app);
+                SetTimer(hwnd, kTimerStreamAutoRecover, 8000, nullptr);
+              } else {
+                setTransientStatusNotice(app, "线路已切换，正在恢复画面", 4000);
+              }
+              app->directStream.reconnect(app->cfg.host, app->cfg.port);
+            } else {
+              app->statusNotice = wasDisrupted ? "被控端已重新上线，正在恢复连接..." : "线路已切换，正在恢复连接";
+              app->isConnecting = true;
+              if (wasDisrupted) {
+                app->isReconnecting = true;
+              }
+              refreshHudState(app);
+              app->rdp.reconnectTarget(
+                  app->cfg.host,
+                  app->cfg.port,
+                  static_cast<uint32_t>(app->rdp.currentWidth()),
+                  static_cast<uint32_t>(app->rdp.currentHeight()));
+            }
+            refreshHudState(app);
+          } else if (m.cmd == "stream_config" && app->isDirectStream) {
+            app->cfg.width = m.width;
+            app->cfg.height = m.height;
+            app->cfg.scalePercent = m.scalePercent;
+            app->cfg.streamFps = m.streamFps;
+            app->cfg.targetBitrateMbps = m.targetBitrateMbps;
+            app->cfg.preferHevc = m.preferHevc;
+            app->cfg.useVirtualDisplay = m.useVirtualDisplay;
+            app->cfg.privacyScreen = m.privacyScreen;
+            app->cfg.redirectAudio = m.redirectAudio;
+            app->cfg.redirectClipboard = m.redirectClipboard;
+            app->cfg.lockOnDisconnect = m.lockOnDisconnect;
+            app->cfg.blockHostInput = m.blockHostInput;
+            app->directStream.applyControlStreamConfig(m);
+            if (m.width > 0 && m.height > 0) {
+              snapWindowToFixedAspect(app, m.width, m.height);
+            }
+            refreshHudState(app);
+          } else if (m.cmd == "set_intercept" && m.hasInterceptEnabled) {
+            applyInterceptToggle(app, m.interceptEnabled, false);
+          } else if (m.cmd == "set_theme") {
+            if (!m.themeMode.empty()) {
+              app->cfg.themeMode = beyondbridge_viewer::normalizeViewerThemeMode(m.themeMode);
+            }
+            const bool nextLight = m.hasTheme
+                ? m.lightTheme
+                : beyondbridge_viewer::resolveViewerEffectiveLightTheme(
+                      app->cfg.themeMode, app->cfg.lightTheme, beyondbridge_viewer::detectWindowsAppsUseLightTheme());
+            if (nextLight != app->cfg.lightTheme) {
+              app->cfg.lightTheme = nextLight;
+              applyViewerWindowTheme(hwnd, nextLight);
+              app->hud.setLightTheme(nextLight);
+            }
+          } else if (m.cmd == "close") {
+            app->userClosed = true;
+            DestroyWindow(hwnd);
+          }
+        }
+      }
+      return 0;
+
+    case WM_DROPFILES:
+      if (app && wp) {
+        HDROP hDrop = reinterpret_cast<HDROP>(wp);
+        UINT count = DragQueryFileW(hDrop, 0xFFFFFFFFu, nullptr, 0);
+        std::vector<std::string> paths;
+        paths.reserve(count);
+        for (UINT i = 0; i < count; ++i) {
+          UINT len = DragQueryFileW(hDrop, i, nullptr, 0);
+          if (len == 0) continue;
+          std::wstring wpath(static_cast<size_t>(len + 1), L'\0');
+          if (DragQueryFileW(hDrop, i, &wpath[0], len + 1) > 0) {
+            wpath.resize(len);
+            std::string u8 = wideToUtf8(wpath);
+            if (!u8.empty()) paths.push_back(std::move(u8));
+          }
+        }
+        DragFinish(hDrop);
+        if (!paths.empty() && app->cfg.transportMode != "DIRECT_TCP") {
+          app->ctrl.sendUploadDroppedFiles(paths);
+          char msgBuf[128];
+          std::snprintf(msgBuf, sizeof(msgBuf), "已开始上传 %zu 项到被控端桌面", paths.size());
+          setTransientStatusNotice(app, msgBuf, 4500);
+        }
+      }
+      return 0;
+
+    case WM_SETTINGCHANGE:
+      if (app) {
+        if (lp != 0 &&
+            lstrcmpiW(reinterpret_cast<LPCWSTR>(lp), L"ImmersiveColorSet") == 0 &&
+            beyondbridge_viewer::normalizeViewerThemeMode(app->cfg.themeMode) == "system") {
+          const bool nextLight = beyondbridge_viewer::detectWindowsAppsUseLightTheme();
+          if (nextLight != app->cfg.lightTheme) {
+            app->cfg.lightTheme = nextLight;
+            applyViewerWindowTheme(hwnd, nextLight);
+            app->hud.setLightTheme(nextLight);
+          }
+        }
+        if (app->isDirectStream &&
+            (wp == SPI_SETCURSORS ||
+             (lp != 0 &&
+              (lstrcmpiW(reinterpret_cast<LPCWSTR>(lp), L"Control Panel\\Cursors") == 0 ||
+               lstrcmpiW(reinterpret_cast<LPCWSTR>(lp), L"Cursors") == 0)))) {
+          app->directStream.invalidateUiCursorCacheAndNotify();
+        }
+      }
+      return DefWindowProcW(hwnd, msg, wp, lp);
+
+    case WM_CLOSE:
+      if (app) {
+        if (!app->isDirectStream && app->isConnected) {
+          const auto thumbnail = app->rdp.captureThumbnailBase64();
+          if (!thumbnail.empty()) app->ctrl.sendLine("{\"cmd\":\"session_thumbnail\",\"pixels\":\"" + thumbnail + "\"}");
+        }
+        app->userClosed = true;
+        app->ctrl.sendDisconnect();
+      }
+      DestroyWindow(hwnd);
+      return 0;
+
+    case WM_DESTROY:
+      if (app) {
+        KillTimer(hwnd, kTimerFocusGuard);
+        KillTimer(hwnd, kTimerThumbnail);
+        KillTimer(hwnd, kTimerRdpAutoRecover);
+        app->interceptor.destroy();
+        app->hud.destroy();
+        if (app->tfThreadMgr) {
+          app->tfThreadMgr->Release();
+          app->tfThreadMgr = nullptr;
+        }
+        if (app->isDirectStream) {
+          app->directStream.disconnect(true);
+        } else {
+          app->rdp.disconnectAndDestroy();
+        }
+        app->ctrl.close();
+      }
+      PostQuitMessage(0);
+      return 0;
+
+    default:
+      return DefWindowProcW(hwnd, msg, wp, lp);
+  }
+  return DefWindowProcW(hwnd, msg, wp, lp);
+}
+
+}  // namespace
+
+int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, LPWSTR, int) {
+  enablePerMonitorDpiAwareness();
+  if (FAILED(OleInitialize(nullptr))) {
+    MessageBoxW(nullptr, L"OleInitialize 失败，无法加载远程桌面控件", L"BB远控桌面", MB_ICONERROR);
+    return 1;
+  }
+
+  int argc = 0;
+  wchar_t** argv = CommandLineToArgvW(GetCommandLineW(), &argc);
+  ViewerConfig cfg{};
+  bool stdinInit = false;
+  if (!argv || !parseCommandLineArgs(argc, argv, cfg, stdinInit)) {
+    if (argv) LocalFree(argv);
+    OleUninitialize();
+    return 2;
+  }
+  if (argv) LocalFree(argv);
+
+  if (stdinInit) {
+    std::string initLine = readStdinFirstLine();
+    if (initLine.empty() || !parseViewerConfigJson(initLine, cfg) || cfg.host.empty()) {
+      OleUninitialize();
+      return 3;
+    }
+  }
+  cfg.themeMode = beyondbridge_viewer::normalizeViewerThemeMode(cfg.themeMode);
+  cfg.lightTheme = beyondbridge_viewer::resolveViewerEffectiveLightTheme(
+      cfg.themeMode, cfg.lightTheme, beyondbridge_viewer::detectWindowsAppsUseLightTheme());
+
+  auto app = std::make_unique<ViewerApp>();
+  app->hInst = hInst;
+  app->cfg = cfg;
+  app->isDirectStream = (cfg.sessionProtocol == "DIRECT_STREAM");
+  g_app = app.get();
+  logViewer("[init] proto=%s host=%s port=%d w=%d h=%d scale=%d fullscreen=%d intercept=%d fps=%d bitrate=%d",
+            cfg.sessionProtocol.c_str(), cfg.host.c_str(), cfg.port, cfg.width, cfg.height, cfg.scalePercent,
+            cfg.fullscreen ? 1 : 0, cfg.interceptSystemKeys ? 1 : 0, cfg.streamFps, cfg.targetBitrateMbps);
+
+  WNDCLASSEXW wc{};
+  wc.cbSize = sizeof(wc);
+  wc.style = CS_DBLCLKS;
+  wc.lpfnWndProc = mainWndProc;
+  wc.hInstance = hInst;
+  wc.hIcon = static_cast<HICON>(LoadImageW(
+      hInst, MAKEINTRESOURCEW(1), IMAGE_ICON,
+      GetSystemMetrics(SM_CXICON), GetSystemMetrics(SM_CYICON), LR_DEFAULTCOLOR));
+  wc.hIconSm = static_cast<HICON>(LoadImageW(
+      hInst, MAKEINTRESOURCEW(1), IMAGE_ICON,
+      GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON), LR_DEFAULTCOLOR));
+  wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
+  wc.hbrBackground = CreateSolidBrush(app->cfg.lightTheme ? RGB(244, 245, 247) : RGB(10, 10, 12));
+  wc.lpszClassName = L"BEYONDBRIDGERemoteViewerWnd";
+  RegisterClassExW(&wc);
+
+  std::wstring title = utf8ToWide(
+      (cfg.profileName.empty() ? cfg.host : cfg.profileName) +
+      (app->isDirectStream ? " · BB远控串流" : " · BB远控桌面"));
+
+  int initW = (cfg.width > 0) ? cfg.width : 1440;
+  int initH = (cfg.height > 0) ? cfg.height : 900;
+  RECT wr{0, 0, initW, initH};
+  AdjustWindowRectEx(&wr, WS_OVERLAPPEDWINDOW, FALSE, 0);
+
+  const int frameW = std::max<int>(0, (wr.right - wr.left) - initW);
+  const int frameH = std::max<int>(0, (wr.bottom - wr.top) - initH);
+  int screenW = GetSystemMetrics(SM_CXSCREEN);
+  int screenH = GetSystemMetrics(SM_CYSCREEN);
+  const int maxClientW = std::max<int>(320, std::max<int>(800, screenW - 64) - frameW);
+  const int maxClientH = std::max<int>(240, std::max<int>(600, screenH - 64) - frameH);
+  if (cfg.width > 0 && cfg.height > 0) {
+    stream::fitClientSizeToAspectInBounds(
+        initW, initH, cfg.width, cfg.height, maxClientW, maxClientH, initW, initH);
+  }
+  int winW = std::min(initW + frameW, std::max(800, screenW - 64));
+  int winH = std::min(initH + frameH, std::max(600, screenH - 64));
+  int winX = std::max(0, (screenW - winW) / 2);
+  int winY = std::max(0, (screenH - winH) / 2);
+
+  const DWORD mainExStyle = app->isDirectStream ? WS_EX_NOREDIRECTIONBITMAP : 0;
+  const DWORD mainStyle = WS_OVERLAPPEDWINDOW | (!app->isDirectStream ? WS_CLIPCHILDREN : 0);
+  if (app->isDirectStream) {
+    // Disable local IMM32 before the first HWND on this UI thread processes WM_CREATE.
+    ImmDisableIME(GetCurrentThreadId());
+  }
+  app->mainHwnd = CreateWindowExW(
+      mainExStyle,
+      L"BEYONDBRIDGERemoteViewerWnd",
+      title.c_str(),
+      mainStyle,
+      winX, winY, winW, winH,
+      nullptr, nullptr, hInst, nullptr);
+  if (!app->mainHwnd) {
+    OleUninitialize();
+    return 4;
+  }
+
+  if (app->isDirectStream) {
+    // Disassociate both IMM32 and Windows TSF (Microsoft Pinyin, etc.) from the stream canvas
+    // so local IME composition windows and Shift-based mode toggles stay exclusively remote.
+    ImmAssociateContextEx(app->mainHwnd, nullptr, IACE_IGNORENOCONTEXT);
+    ImmAssociateContext(app->mainHwnd, nullptr);
+    ITfThreadMgr* tm = nullptr;
+    if (SUCCEEDED(CoCreateInstance(CLSID_TF_ThreadMgr, nullptr, CLSCTX_INPROC_SERVER,
+                                   IID_ITfThreadMgr, reinterpret_cast<void**>(&tm))) && tm) {
+      ITfDocumentMgr* prevDoc = nullptr;
+      if (SUCCEEDED(tm->AssociateFocus(app->mainHwnd, nullptr, &prevDoc)) && prevDoc) {
+        prevDoc->Release();
+      }
+      app->tfThreadMgr = tm;
+    }
+  }
+
+  applyViewerWindowTheme(app->mainHwnd, app->cfg.lightTheme);
+  if (cfg.transportMode != "DIRECT_TCP") {
+    enableWindowFileDrop(app->mainHwnd);
+  }
+  if (!app->isDirectStream) {
+    ShowWindow(app->mainHwnd, SW_SHOW);
+    UpdateWindow(app->mainHwnd);
+  }
+
+  if (!cfg.ctrlAddr.empty()) {
+    app->ctrl.start(
+        cfg.ctrlAddr,
+        cfg.ctrlToken,
+        [](const ControlMessage& msg, void* user) {
+          auto* self = static_cast<ViewerApp*>(user);
+          if (!self || !self->mainHwnd) return;
+          {
+            std::lock_guard<std::mutex> lk(self->msgMu);
+            self->pendingMsgs.push_back(msg);
+          }
+          PostMessageW(self->mainHwnd, kMsgCtrlUpdate, 0, 0);
+        },
+        app.get());
+  }
+
+  app->interceptor.init(
+      app->mainHwnd,
+      kMsgHookScanCode,
+      kMsgToggleFullscreen,
+      kMsgOpenHudPanel,
+      kMsgToggleTempIntercept,
+      kMsgResyncIntercept,
+      [&](const std::vector<beyondbridge_viewer::ShortcutInterceptor::HeldRemoteKey>& toRelease) {
+        for (const auto& k : toRelease) {
+          if (app->isDirectStream) {
+            app->directStream.onHookScanCode(
+                static_cast<uint16_t>(k.scanCode & 0xFF),
+                (k.scanCode & 0x100) != 0,
+                false);
+          } else {
+            app->rdp.sendHookKey(static_cast<UINT>(k.vkCode), k.scanCode, true, k.altDown);
+          }
+        }
+      });
+
+  HudCallbacks hudCb{};
+  hudCb.onToggleFullscreen = [&]() { applyFullscreenMode(app.get(), !app->isFullscreen); };
+  hudCb.onSendCtrlAltDel = [&]() {
+    if (app->isDirectStream) {
+      app->directStream.sendCtrlAltDel();
+      ::SetFocus(app->mainHwnd);
+    } else {
+      app->rdp.sendCtrlAltDel();
+      app->rdp.focusControl();
+    }
+  };
+  hudCb.onSendWinKey = [&]() {
+    if (app->isDirectStream) {
+      app->directStream.sendWinKeyTap();
+      ::SetFocus(app->mainHwnd);
+    } else {
+      app->rdp.sendWinKeyTap();
+      app->rdp.focusControl();
+    }
+  };
+  hudCb.onToggleFloating = [&]() {
+    applyFloatingMode(app.get(), !app->isFloating);
+  };
+  hudCb.onSwitchRemoteSpace = [&]() {
+    if (!app->isDirectStream) return;
+    app->cfg.useVirtualDisplay = app->cfg.privacyScreen;
+    app->directStream.updateStreamSettings(
+        app->cfg.streamFps, app->cfg.targetBitrateMbps, app->cfg.preferHevc,
+        app->cfg.useVirtualDisplay, app->cfg.privacyScreen, app->cfg.redirectAudio, app->cfg.redirectClipboard,
+        app->cfg.lockOnDisconnect, app->cfg.blockHostInput);
+    app->directStream.switchRemoteSpace();
+    persistViewerConfigToDesktop(app.get());
+    refreshHudState(app.get());
+    setTransientStatusNotice(app.get(), "正在切换显示器 / 桌面", 4000);
+  };
+  hudCb.onSwitchRemoteDisplay = [&]() {
+    if (!app->isDirectStream) return;
+    app->cfg.useVirtualDisplay = app->cfg.privacyScreen;
+    app->directStream.updateStreamSettings(
+        app->cfg.streamFps, app->cfg.targetBitrateMbps, app->cfg.preferHevc,
+        app->cfg.useVirtualDisplay, app->cfg.privacyScreen, app->cfg.redirectAudio, app->cfg.redirectClipboard,
+        app->cfg.lockOnDisconnect, app->cfg.blockHostInput);
+    app->directStream.switchRemoteDisplay();
+    persistViewerConfigToDesktop(app.get());
+    setTransientStatusNotice(app.get(), "正在切换实体屏幕", 4000);
+    refreshHudState(app.get());
+  };
+  hudCb.onToggleFloatingSize = [&]() {
+    toggleFloatingWindowSize(app.get());
+  };
+  hudCb.onToggleOrientation = [&]() {
+    applyToggleOrientation(app.get());
+  };
+  hudCb.onSyncClipboard = [&]() {
+    if (app->isDirectStream) {
+      if (app->directStream.syncClipboardNow()) {
+        setTransientStatusNotice(app.get(), "已同步本地剪贴板到远程主机", 4000);
+      }
+      ::SetFocus(app->mainHwnd);
+    }
+  };
+  hudCb.onReconnectSession = [&]() {
+    if (!app->cfg.ctrlAddr.empty() && app->cfg.transportMode != "DIRECT_TCP") {
+      if (app->hostUpdatingStartedTick == 0) {
+        app->hostUpdatingStartedTick = GetTickCount64();
+        app->hostUpdatingWaitSec = 0;
+      }
+      setTransientStatusNotice(app.get(), "正在重新连接", 5000);
+      app->ctrl.sendReconnectSession();
+      refreshHudState(app.get());
+      return;
+    }
+    if (app->isDirectStream) {
+      if (!app->cfg.host.empty() && app->cfg.port > 0) {
+        if (app->hostUpdatingStartedTick == 0) {
+          app->hostUpdatingStartedTick = GetTickCount64();
+          app->hostUpdatingWaitSec = 0;
+        }
+        setTransientStatusNotice(app.get(), "正在重新连接", 5000);
+        app->directStream.reconnect(app->cfg.host, app->cfg.port);
+        refreshHudState(app.get());
+      }
+      return;
+    }
+    KillTimer(app->mainHwnd, kTimerRdpAutoRecover);
+    app->rdpRecoverAttempts = 0;
+    app->isConnecting = true;
+    if (app->hostUpdatingStartedTick == 0) {
+      app->hostUpdatingStartedTick = GetTickCount64();
+      app->hostUpdatingWaitSec = 0;
+    }
+    app->statusNotice = "正在重新连接";
+    refreshHudState(app.get());
+    app->rdp.reconnectTarget(
+        app->cfg.host,
+        app->cfg.port,
+        static_cast<uint32_t>(app->rdp.currentWidth()),
+        static_cast<uint32_t>(app->rdp.currentHeight()));
+  };
+  hudCb.onApplyDisplay = [&](int w, int h, int sc) {
+    applyRequestedDisplay(app.get(), w, h, sc);
+  };
+  hudCb.onApplyStreamSettings = [&](int fps, int bitrateMbps, bool preferHevc, bool useVdd, bool privacy, bool audio, bool lockDisc, bool blockHostInput) {
+    app->cfg.streamFps = fps;
+    app->cfg.targetBitrateMbps = bitrateMbps;
+    app->cfg.preferHevc = preferHevc;
+    app->cfg.useVirtualDisplay = useVdd;
+    app->cfg.privacyScreen = useVdd && privacy;
+    app->cfg.redirectAudio = audio;
+    app->cfg.lockOnDisconnect = lockDisc;
+    app->cfg.blockHostInput = blockHostInput;
+    if (app->isDirectStream) {
+      app->directStream.updateStreamSettings(fps, bitrateMbps, preferHevc, useVdd, app->cfg.privacyScreen,
+                                             audio, app->cfg.redirectClipboard, lockDisc, blockHostInput);
+    }
+    persistViewerConfigToDesktop(app.get());
+    refreshHudState(app.get());
+  };
+  hudCb.onSwitchRoute = [&](const std::string& kind, const std::string& addr) {
+    if (beyondbridge_viewer::hud_fmt::isTargetRouteRelayDisabled(app->telemetry, kind, addr)) {
+      setTransientStatusNotice(app.get(), "当前节点仅提供P2P打洞直连远控，暂不提供中继服务", 5000);
+      return;
+    }
+    setTransientStatusNotice(app.get(), "正在切换传输线路", 5000);
+    app->ctrl.sendSwitchRoute(kind, addr);
+  };
+  hudCb.onApplyNetworkConfig = [&](const beyondbridge_viewer::DesktopControlClient::NetworkConfigUpdate& upd) {
+    if (upd.hasAutoSwitchRelay) {
+      app->cfg.autoSwitchRelay = upd.autoSwitchRelay;
+    }
+    if (upd.hasAggressivePunch) {
+      app->cfg.aggressivePunch = upd.aggressivePunch;
+    }
+    if (!upd.reconnectNow) {
+      setTransientStatusNotice(app.get(), "通道参数已保存生效", 3500);
+    } else {
+      setTransientStatusNotice(app.get(), "正在应用协议与通道参数并重新连接...", 5000);
+    }
+    app->ctrl.sendApplyNetworkConfig(upd);
+    refreshHudState(app.get());
+  };
+  hudCb.onApplyPortForwards = [&](const std::vector<beyondbridge_viewer::PortForwardRule>& rules) {
+    app->cfg.portForwards = beyondbridge_viewer::normalizePortForwardRules(rules);
+    app->ctrl.sendSetPortForwards(app->cfg.portForwards);
+    refreshHudState(app.get());
+  };
+  hudCb.onToggleIntercept = [&](bool enabled) {
+    applyInterceptToggle(app.get(), enabled, true);
+  };
+  hudCb.onResumeTempIntercept = [&]() {
+    setTempInterceptSuspended(app.get(), false, "panel_resume");
+  };
+  hudCb.onRetryReconnect = [&]() {
+    if (app->isSessionEnded) {
+      app->statusNotice = "正在重新接管...";
+      app->ctrl.sendRetryReconnect();
+      refreshHudState(app.get());
+      return;
+    }
+    if (app->hostUpdatingStartedTick == 0) {
+      app->hostUpdatingStartedTick = GetTickCount64();
+      app->hostUpdatingWaitSec = 0;
+    }
+    app->statusNotice = app->isHostUpdating ? "正在检测服务状态" : "正在重新连接";
+    app->ctrl.sendRetryReconnect();
+    if (!app->isDirectStream && !app->isHostUpdating && !app->isConnected && app->mainHwnd) {
+      app->rdpRecoverAttempts = 0;
+      SetTimer(app->mainHwnd, kTimerRdpAutoRecover, 250, nullptr);
+    }
+    refreshHudState(app.get());
+  };
+  hudCb.onDisconnect = [&]() {
+    app->userClosed = true;
+    app->interceptor.destroy();
+    app->ctrl.sendDisconnect();
+    DestroyWindow(app->mainHwnd);
+  };
+  hudCb.onOpenFileTransfer = [&]() {
+    app->ctrl.sendOpenFileTransfer();
+  };
+  hudCb.onPanelOpened = [&]() {
+    if (app->isDirectStream) {
+      app->directStream.releaseAllHeldKeys();
+    } else {
+      app->rdp.focusHostWindow();
+    }
+    syncInterceptAndHud(app.get());
+    refreshHudState(app.get());
+  };
+  hudCb.onPanelClosed = [&]() {
+    if (app->isDirectStream) {
+      ::SetFocus(app->mainHwnd);
+    } else {
+      app->rdp.focusControl();
+    }
+    syncInterceptAndHud(app.get());
+    PostMessageW(app->mainHwnd, kMsgResyncIntercept, app->isDirectStream ? 0 : 1, 0);
+  };
+  app->hud.create(app->mainHwnd, hInst, std::move(hudCb));
+  app->hud.setLightTheme(app->cfg.lightTheme);
+  app->interceptor.setClickResumeExcludeWindows(
+      {app->hud.capsuleWindow(), app->hud.panelWindow(), app->hud.waitWindow()});
+
+  if (!app->isDirectStream && cfg.fullscreen) {
+    applyFullscreenMode(app.get(), true);
+  }
+
+  std::string errStr;
+  if (app->isDirectStream) {
+    app->isConnecting = true;
+    app->isConnected = false;
+    app->hostUpdatingStartedTick = GetTickCount64();
+    app->hostUpdatingWaitSec = 0;
+    app->statusNotice = "正在加载桌面画面";
+    auto pushStreamEv = [&](StreamUiEvent ev) {
+      if (!app->mainHwnd) return;
+      {
+        std::lock_guard<std::mutex> lk(app->streamEvMu);
+        app->pendingStreamEvs.push_back(std::move(ev));
+      }
+      PostMessageW(app->mainHwnd, kMsgStreamEvent, 0, 0);
+    };
+    DirectStreamCallbacks dsCb{};
+    dsCb.onConnected = [pushStreamEv](int w, int h, const std::string& codecTag) {
+      StreamUiEvent ev{};
+      ev.kind = StreamUiEvent::Kind::CONNECTED;
+      ev.width = w;
+      ev.height = h;
+      ev.codecTag = codecTag;
+      pushStreamEv(std::move(ev));
+    };
+    dsCb.onResolutionChanging = [pushStreamEv](int w, int h) {
+      StreamUiEvent ev{};
+      ev.kind = StreamUiEvent::Kind::RESIZING;
+      ev.width = w;
+      ev.height = h;
+      pushStreamEv(std::move(ev));
+    };
+    dsCb.onHostUpdating = [pushStreamEv]() {
+      StreamUiEvent ev{};
+      ev.kind = StreamUiEvent::Kind::HOST_UPDATING;
+      ev.message = "更新完成后将自动重连";
+      pushStreamEv(std::move(ev));
+    };
+    dsCb.onSessionEnded = [pushStreamEv](const std::string& reason, const std::string& by) {
+      StreamUiEvent ev{};
+      ev.kind = StreamUiEvent::Kind::SESSION_ENDED;
+      ev.reason = reason;
+      ev.by = by;
+      ev.message = stream::formatSessionEndedMessage(reason, by);
+      pushStreamEv(std::move(ev));
+    };
+    dsCb.onDisconnected = [pushStreamEv]() {
+      StreamUiEvent ev{};
+      ev.kind = StreamUiEvent::Kind::DISCONNECTED;
+      ev.message = "网络波动，正在尝试恢复";
+      pushStreamEv(std::move(ev));
+    };
+    dsCb.onFatalError = [pushStreamEv](const std::string& msg) {
+      StreamUiEvent ev{};
+      ev.kind = StreamUiEvent::Kind::FATAL_ERROR;
+      ev.message = msg;
+      pushStreamEv(std::move(ev));
+    };
+    dsCb.onStats = [pushStreamEv](double fps, double rxMbps, const std::string& codecTag, const stream::TunnelMetrics& tm) {
+      StreamUiEvent ev{};
+      ev.kind = StreamUiEvent::Kind::STATS;
+      ev.fps = fps;
+      ev.rxMbps = rxMbps;
+      ev.retransTotal = tm.hostRetransTotal;
+      ev.codecTag = codecTag;
+      pushStreamEv(std::move(ev));
+    };
+
+    if (!app->directStream.createAndConnect(app->mainHwnd, app->cfg, std::move(dsCb), errStr)) {
+      ShowWindow(app->mainHwnd, SW_SHOW);
+      app->interceptor.destroy();
+      MessageBoxW(app->mainHwnd, utf8ToWide(errStr).c_str(), L"BB远控串流启动失败", MB_ICONERROR);
+      app->ctrl.sendDisconnect();
+      DestroyWindow(app->mainHwnd);
+      OleUninitialize();
+      return 5;
+    }
+    ShowWindow(app->mainHwnd, SW_SHOW);
+    UpdateWindow(app->mainHwnd);
+    if (cfg.fullscreen) {
+      applyFullscreenMode(app.get(), true);
+    }
+  } else {
+    RdpHostCallbacks rdpCb{};
+    rdpCb.onConnecting = [&]() {
+      app->isConnecting = true;
+      app->isConnected = false;
+      if (app->hostUpdatingStartedTick == 0) {
+        app->hostUpdatingStartedTick = GetTickCount64();
+        app->hostUpdatingWaitSec = 0;
+      }
+      app->statusNotice = "正在建立安全连接";
+      syncInterceptAndHud(app.get());
+      refreshHudState(app.get());
+    };
+    rdpCb.onConnected = [&]() {
+      KillTimer(app->mainHwnd, kTimerRdpAutoRecover);
+      app->rdpRecoverAttempts = 0;
+      clearHostUpdatingState(app.get());
+      clearSessionEndedState(app.get());
+      app->isConnecting = false;
+      app->isConnected = true;
+      app->statusNotice.clear();
+      app->rdp.setSmartSizing(stream::shouldUseRdpSmartSizing(app->cfg.width, app->cfg.height, app->cfg.dynamicResolution));
+      syncRdpViewport(app.get());
+      app->rdp.focusControl();
+      syncInterceptAndHud(app.get());
+      app->interceptor.promoteHookToFront();
+      refreshHudState(app.get());
+      app->hud.syncZOrder(true);
+      PostMessageW(app->mainHwnd, kMsgResyncIntercept, 1, 0);
+    };
+    rdpCb.onLoginComplete = [&]() {
+      KillTimer(app->mainHwnd, kTimerRdpAutoRecover);
+      app->rdpRecoverAttempts = 0;
+      clearHostUpdatingState(app.get());
+      clearSessionEndedState(app.get());
+      app->isConnecting = false;
+      app->isConnected = true;
+      app->statusNotice.clear();
+      // Apply exact initial DPI scaling / resolution over DisplayControl right after login settles.
+      SetTimer(app->mainHwnd, kTimerPostLoginSync, 450, nullptr);
+      app->rdp.setSmartSizing(stream::shouldUseRdpSmartSizing(app->cfg.width, app->cfg.height, app->cfg.dynamicResolution));
+      syncRdpViewport(app.get());
+      app->rdp.focusControl();
+      syncInterceptAndHud(app.get());
+      app->interceptor.promoteHookToFront();
+      refreshHudState(app.get());
+      app->hud.syncZOrder(true);
+      PostMessageW(app->mainHwnd, kMsgResyncIntercept, 1, 0);
+    };
+    rdpCb.onRemoteSizeChanged = [&](int, int) {
+      syncRdpViewport(app.get());
+      refreshHudState(app.get());
+    };
+    rdpCb.onRequestFullscreen = [&]() {
+      applyFullscreenMode(app.get(), true);
+    };
+    rdpCb.onRequestLeaveFullscreen = [&]() {
+      applyFullscreenMode(app.get(), false);
+    };
+    rdpCb.onAutoReconnecting = [&](int, int) {
+      KillTimer(app->mainHwnd, kTimerRdpAutoRecover);
+      if (app->isSessionEnded) return;
+      enterReconnectingState(app.get(), "网络波动，正在尝试恢复");
+    };
+    rdpCb.onAutoReconnected = [&]() {
+      KillTimer(app->mainHwnd, kTimerRdpAutoRecover);
+      app->rdpRecoverAttempts = 0;
+      clearHostUpdatingState(app.get());
+      clearSessionEndedState(app.get());
+      app->isConnecting = false;
+      app->isConnected = true;
+      app->statusNotice.clear();
+      app->rdp.setSmartSizing(stream::shouldUseRdpSmartSizing(app->cfg.width, app->cfg.height, app->cfg.dynamicResolution));
+      syncRdpViewport(app.get());
+      syncInterceptAndHud(app.get());
+      refreshHudState(app.get());
+    };
+    rdpCb.onDisconnected = [&](int reasonCode, const std::string& reasonText) {
+      app->isConnected = false;
+      syncInterceptAndHud(app.get());
+      if (app->isSessionEnded || app->isHostUpdating) {
+        app->isConnecting = false;
+        refreshHudState(app.get());
+        return;
+      }
+      if (!app->userClosed) {
+        if (reasonCode == 1 || reasonCode == 2 || reasonCode == 3) {
+          // Normal user-initiated / sign-out / remote-kicked disconnect -> close cleanly
+          app->isConnecting = false;
+          app->ctrl.sendDisconnect();
+          DestroyWindow(app->mainHwnd);
+          return;
+        }
+        const bool isAuthErr = (reasonCode == 2055 || reasonCode == 2056 || reasonCode == 2311);
+        if (!isAuthErr && app->cfg.transportMode != "DIRECT_TCP" && app->rdpRecoverAttempts < 8) {
+          ++app->rdpRecoverAttempts;
+          app->isConnecting = true;
+          enterReconnectingState(app.get(), "网络波动，正在尝试恢复");
+          SetTimer(app->mainHwnd, kTimerRdpAutoRecover, 1000, nullptr);
+          return;
+        }
+        app->isConnecting = false;
+        app->statusNotice = reasonText.empty() ? "网络波动，正在尝试恢复" : reasonText;
+        enterReconnectingState(app.get(), app->statusNotice);
+      }
+    };
+    rdpCb.onFatalError = [&](int code) {
+      app->isConnected = false;
+      app->isConnecting = false;
+      syncInterceptAndHud(app.get());
+      if (app->isSessionEnded || app->isHostUpdating) {
+        refreshHudState(app.get());
+        return;
+      }
+      char b[64];
+      std::snprintf(b, sizeof(b), "连接异常 (%d)", code);
+      enterReconnectingState(app.get(), b);
+    };
+
+    if (!app->rdp.createAndConnect(app->mainHwnd, app->cfg, std::move(rdpCb), errStr)) {
+      app->interceptor.destroy();
+      MessageBoxW(app->mainHwnd, utf8ToWide(errStr).c_str(), L"BB远控桌面启动失败", MB_ICONERROR);
+      app->ctrl.sendDisconnect();
+      DestroyWindow(app->mainHwnd);
+      OleUninitialize();
+      return 5;
+    }
+  }
+
+  syncInterceptAndHud(app.get());
+  refreshHudState(app.get());
+  SetTimer(app->mainHwnd, kTimerFocusGuard, 350, nullptr);
+  SetTimer(app->mainHwnd, kTimerThumbnail, 5000, nullptr);
+
+  MSG msg{};
+  while (GetMessageW(&msg, nullptr, 0, 0) > 0) {
+    if (msg.message == WM_KEYDOWN && msg.wParam == VK_F11 && !(msg.lParam & (1 << 30)) &&
+        !app->interceptor.isActive()) {
+      applyFullscreenMode(app.get(), !app->isFullscreen);
+      continue;
+    }
+    if (msg.message == WM_KEYDOWN && (msg.wParam == VK_RETURN || msg.wParam == VK_CANCEL || msg.wParam == VK_PAUSE) &&
+        (GetKeyState(VK_CONTROL) & 0x8000) && (GetKeyState(VK_MENU) & 0x8000) &&
+        !(msg.lParam & (1 << 30))) {
+      applyFullscreenMode(app.get(), !app->isFullscreen);
+      continue;
+    }
+    if (msg.message == WM_KEYDOWN && msg.wParam == VK_HOME &&
+        (GetKeyState(VK_CONTROL) & 0x8000) && (GetKeyState(VK_MENU) & 0x8000) &&
+        !(msg.lParam & (1 << 30))) {
+      app->hud.openControlPanel();
+      syncInterceptAndHud(app.get());
+      continue;
+    }
+    if (beyondbridge_viewer::stream::shouldTranslateStreamMessage(
+            app->isDirectStream,
+            app->hud.isPanelOpen() || app->isHostUpdating,
+            msg.message,
+            msg.wParam)) {
+      TranslateMessage(&msg);
+    }
+    DispatchMessageW(&msg);
+  }
+
+  if (app->tfThreadMgr) {
+    app->tfThreadMgr->Release();
+    app->tfThreadMgr = nullptr;
+  }
+  g_app = nullptr;
+  OleUninitialize();
+  return 0;
+}

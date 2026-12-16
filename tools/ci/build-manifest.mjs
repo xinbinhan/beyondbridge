@@ -196,7 +196,7 @@ function parseCliArgs(argv) {
 
 function main() {
   const args = parseCliArgs(process.argv.slice(2));
-  const repo = args.repo || "xinbinhan/ldq-remote";
+  const repo = args.repo || "xinbinhan/beyondbridge";
   const tag = args.tag || "";
   const component = args.component || "all";
   const semver = args.semver || "";

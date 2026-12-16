@@ -1,8 +1,8 @@
 name: P2P strategy fallback verification
 on:
   push:
-    branches: ['main', 'codex/fix-private-node-punch-fallback']
-    paths: ['tools/ldq-remote-service/**', '.github/workflows/p2p-fallback-ci.yml']
+    branches: ['main']
+    paths: ['tools/beyondbridge-service/**', '.github/workflows/p2p-fallback-ci.yml']
   workflow_dispatch:
 permissions:
   contents: read
@@ -13,19 +13,19 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
         with:
-          go-version-file: tools/ldq-remote-service/go.mod
-          cache-dependency-path: tools/ldq-remote-service/go.sum
+          go-version-file: tools/beyondbridge-service/go.mod
+          cache-dependency-path: tools/beyondbridge-service/go.sum
       - name: Verify authenticated hole punching and existing NAT paths
-        working-directory: tools/ldq-remote-service
+        working-directory: tools/beyondbridge-service
         run: >-
           go test . -count=1 -timeout 5m
           -run 'TestAggressiveDualHardSymFallback|TestAggressivePunchConeHostJumpStepCGNATFirstRoundHit|TestAggressivePunchThroughSimulatedSymmetricNATOnP2POnlyServer|TestHostSymmetricNATWithConeClientOnP2POnlyServer|TestPunchCoordPacketBackwardCompatAndPeerSig|TestAggressivePunchSlotPreemptsSamePeerAndProtectsOthers|TestDeferredNATDetectionSkippedWhenSimpleP2PSucceeds'
       - name: Check fallback cancellation and socket ownership with race detector
-        working-directory: tools/ldq-remote-service
+        working-directory: tools/beyondbridge-service
         run: go test -race . -run '^TestAggressiveDualHardSymFallback$' -count=1 -timeout 2m
       - name: Verify media recovery and authenticated liveness
-        working-directory: tools/ldq-remote-service
+        working-directory: tools/beyondbridge-service
         run: go test . -run 'TestP2PMedia|TestMediaMuxCipherReplayAndOutOfOrder' -count=1 -timeout 3m
       - name: Verify independent heartbeat under blocked video delivery
-        working-directory: tools/ldq-remote-service
+        working-directory: tools/beyondbridge-service
         run: go test -race . -run 'TestP2PMediaHeartbeatSurvivesBlockedConsumer|TestP2PMediaHostIdleTimeout' -count=1 -timeout 1m

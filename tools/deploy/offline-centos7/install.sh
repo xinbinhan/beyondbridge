@@ -5,7 +5,7 @@ PATH=/usr/sbin:/usr/bin:/sbin:/bin:/usr/local/bin
 umask 077
 
 BASE_DIR=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
-SOURCE_BIN="$BASE_DIR/ldq-remote-relay"
+SOURCE_BIN="$BASE_DIR/beyondbridge-relay"
 EXPECTED_SHA=34796435e729a3f77457684ccd5d4a8b3f3367b51edf4845025e592dee78a339
 VERSION=v0.2.12
 BIN=/usr/local/bin/bb-relay

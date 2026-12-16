@@ -7,17 +7,17 @@ on:
       - master
       - 'feat/macos-*'
     paths:
-      - 'tools/ldq-remote-service/**'
-      - 'tools/ldq-remote/**'
-      - 'tools/ldq-remote-streamer-macos/**'
+      - 'tools/beyondbridge-service/**'
+      - 'tools/beyondbridge/**'
+      - 'tools/beyondbridge-streamer-macos/**'
       - 'tools/p2p-probe/**'
       - 'tools/ci/**'
       - '.github/workflows/macos-ci.yml'
   pull_request:
     paths:
-      - 'tools/ldq-remote-service/**'
-      - 'tools/ldq-remote/**'
-      - 'tools/ldq-remote-streamer-macos/**'
+      - 'tools/beyondbridge-service/**'
+      - 'tools/beyondbridge/**'
+      - 'tools/beyondbridge-streamer-macos/**'
       - 'tools/p2p-probe/**'
       - 'tools/ci/**'
       - '.github/workflows/macos-ci.yml'
@@ -38,43 +38,43 @@ jobs:
       - name: Setup Go
         uses: actions/setup-go@v5
         with:
-          go-version-file: tools/ldq-remote-service/go.mod
+          go-version-file: tools/beyondbridge-service/go.mod
           cache-dependency-path: |
-            tools/ldq-remote-service/go.sum
-            tools/ldq-remote/go.sum
+            tools/beyondbridge-service/go.sum
+            tools/beyondbridge/go.sum
 
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
           node-version: '20'
 
-      - name: Verify ldq-remote-service tests and macOS builds
+      - name: Verify beyondbridge-service tests and macOS builds
         shell: bash
         run: |
           set -euo pipefail
-          cd tools/ldq-remote-service
+          cd tools/beyondbridge-service
           go test -count=1 ./...
-          go build -o "$RUNNER_TEMP/ldq-remote-service-darwin-arm64" ./cmd/ldq-remote-service
-          GOARCH=amd64 go build -o "$RUNNER_TEMP/ldq-remote-service-darwin-amd64" ./cmd/ldq-remote-service
-          "$RUNNER_TEMP/ldq-remote-service-darwin-arm64" --help >/dev/null 2>&1 || true
+          go build -o "$RUNNER_TEMP/beyondbridge-service-darwin-arm64" ./cmd/beyondbridge-service
+          GOARCH=amd64 go build -o "$RUNNER_TEMP/beyondbridge-service-darwin-amd64" ./cmd/beyondbridge-service
+          "$RUNNER_TEMP/beyondbridge-service-darwin-arm64" --help >/dev/null 2>&1 || true
 
       - name: Verify macOS Swift streamer tests and builds
         shell: bash
         run: |
           set -euo pipefail
-          cd tools/ldq-remote-streamer-macos
+          cd tools/beyondbridge-streamer-macos
           swift test
           swift build -c release --arch arm64
           ARM64_BIN_DIR="$(swift build -c release --arch arm64 --show-bin-path)"
-          cp "$ARM64_BIN_DIR/ldq-remote-streamer" "$RUNNER_TEMP/ldq-remote-streamer-darwin-arm64"
-          cp "$ARM64_BIN_DIR/ldq-remote-viewer" "$RUNNER_TEMP/ldq-remote-viewer-darwin-arm64"
+          cp "$ARM64_BIN_DIR/beyondbridge-streamer" "$RUNNER_TEMP/beyondbridge-streamer-darwin-arm64"
+          cp "$ARM64_BIN_DIR/beyondbridge-viewer" "$RUNNER_TEMP/beyondbridge-viewer-darwin-arm64"
           swift build -c release --arch x86_64
           AMD64_BIN_DIR="$(swift build -c release --arch x86_64 --show-bin-path)"
-          cp "$AMD64_BIN_DIR/ldq-remote-streamer" "$RUNNER_TEMP/ldq-remote-streamer-darwin-amd64"
-          cp "$AMD64_BIN_DIR/ldq-remote-viewer" "$RUNNER_TEMP/ldq-remote-viewer-darwin-amd64"
-          "$RUNNER_TEMP/ldq-remote-streamer-darwin-arm64" --help >/dev/null
-          "$RUNNER_TEMP/ldq-remote-streamer-darwin-arm64" --restore-displays
-          "$RUNNER_TEMP/ldq-remote-viewer-darwin-arm64" --help >/dev/null
+          cp "$AMD64_BIN_DIR/beyondbridge-streamer" "$RUNNER_TEMP/beyondbridge-streamer-darwin-amd64"
+          cp "$AMD64_BIN_DIR/beyondbridge-viewer" "$RUNNER_TEMP/beyondbridge-viewer-darwin-amd64"
+          "$RUNNER_TEMP/beyondbridge-streamer-darwin-arm64" --help >/dev/null
+          "$RUNNER_TEMP/beyondbridge-streamer-darwin-arm64" --restore-displays
+          "$RUNNER_TEMP/beyondbridge-viewer-darwin-arm64" --help >/dev/null
 
       - name: Verify p2p-probe tests and macOS build
         shell: bash
@@ -84,29 +84,29 @@ jobs:
           go test -count=1 ./...
           go build -o "$RUNNER_TEMP/p2p-probe-darwin-arm64" .
 
-      - name: Verify ldq-remote Wails desktop tests and macOS builds
+      - name: Verify beyondbridge Wails desktop tests and macOS builds
         shell: bash
         run: |
           set -euo pipefail
-          cd tools/ldq-remote
+          cd tools/beyondbridge
           CGO_ENABLED=1 go test -count=1 ./...
-          CGO_ENABLED=1 go build -tags desktop,production -ldflags="-s -w" -o "$RUNNER_TEMP/ldq-remote-darwin-arm64" .
-          CGO_ENABLED=1 GOARCH=amd64 go build -tags desktop,production -ldflags="-s -w" -o "$RUNNER_TEMP/ldq-remote-darwin-amd64" .
+          CGO_ENABLED=1 go build -tags desktop,production -ldflags="-s -w" -o "$RUNNER_TEMP/beyondbridge-darwin-arm64" .
+          CGO_ENABLED=1 GOARCH=amd64 go build -tags desktop,production -ldflags="-s -w" -o "$RUNNER_TEMP/beyondbridge-darwin-amd64" .
 
       - name: Verify frontend syntax and manifest script tests
         shell: bash
         run: |
           set -euo pipefail
-          node --check tools/ldq-remote/frontend/app.js
-          node tools/ldq-remote/frontend/markdown_test.mjs
+          node --check tools/beyondbridge/frontend/app.js
+          node tools/beyondbridge/frontend/markdown_test.mjs
           node --test tools/ci/build-manifest.test.mjs
 
       - name: Package macOS app test bundles
         shell: bash
         env:
-          LDQ_MACOS_P12_BASE64: ${{ secrets.LDQ_MACOS_P12_BASE64 }}
-          LDQ_MACOS_P12_PASSWORD: ${{ secrets.LDQ_MACOS_P12_PASSWORD }}
-          LDQ_MACOS_CERT_SHA1: ${{ secrets.LDQ_MACOS_CERT_SHA1 }}
+          BEYONDBRIDGE_MACOS_P12_BASE64: ${{ secrets.BEYONDBRIDGE_MACOS_P12_BASE64 }}
+          BEYONDBRIDGE_MACOS_P12_PASSWORD: ${{ secrets.BEYONDBRIDGE_MACOS_P12_PASSWORD }}
+          BEYONDBRIDGE_MACOS_CERT_SHA1: ${{ secrets.BEYONDBRIDGE_MACOS_CERT_SHA1 }}
           APPLE_CODESIGN_IDENTITY: ${{ secrets.APPLE_CODESIGN_IDENTITY }}
         run: |
           set -euo pipefail
@@ -115,10 +115,10 @@ jobs:
           for ARCH in arm64 amd64; do
             BIN_STAGE="$RUNNER_TEMP/bin-$ARCH"
             mkdir -p "$BIN_STAGE"
-            cp "$RUNNER_TEMP/ldq-remote-darwin-$ARCH" "$BIN_STAGE/ldq-remote"
-            cp "$RUNNER_TEMP/ldq-remote-service-darwin-$ARCH" "$BIN_STAGE/ldq-remote-service"
-            cp "$RUNNER_TEMP/ldq-remote-streamer-darwin-$ARCH" "$BIN_STAGE/ldq-remote-streamer"
-            cp "$RUNNER_TEMP/ldq-remote-viewer-darwin-$ARCH" "$BIN_STAGE/ldq-remote-viewer"
+            cp "$RUNNER_TEMP/beyondbridge-darwin-$ARCH" "$BIN_STAGE/beyondbridge"
+            cp "$RUNNER_TEMP/beyondbridge-service-darwin-$ARCH" "$BIN_STAGE/beyondbridge-service"
+            cp "$RUNNER_TEMP/beyondbridge-streamer-darwin-$ARCH" "$BIN_STAGE/beyondbridge-streamer"
+            cp "$RUNNER_TEMP/beyondbridge-viewer-darwin-$ARCH" "$BIN_STAGE/beyondbridge-viewer"
             bash tools/ci/package-macos-release.sh \
               --arch "$ARCH" \
               --version "0.1.9-macos-preview" \
@@ -126,12 +126,12 @@ jobs:
               --out-dir "$OUT_DIR" \
               --prebuilt-bin-dir "$BIN_STAGE" \
               --formats tar
-            mv "$OUT_DIR/beyond-bridge-preview-darwin-$ARCH.tar.gz" "$OUT_DIR/ldq-remote-darwin-$ARCH.tar.gz"
+            mv "$OUT_DIR/beyondbridge-preview-darwin-$ARCH.tar.gz" "$OUT_DIR/beyondbridge-darwin-$ARCH.tar.gz"
           done
 
       - name: Upload macOS test bundles
         uses: actions/upload-artifact@v4
         with:
-          name: ldq-remote-macos-preview
+          name: beyondbridge-macos-preview
           path: ${{ runner.temp }}/macos-artifacts/*.tar.gz
           retention-days: 14

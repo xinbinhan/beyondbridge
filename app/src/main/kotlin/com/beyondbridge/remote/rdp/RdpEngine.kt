@@ -1,0 +1,154 @@
+package com.beyondbridge.remote.rdp
+
+import android.view.Surface
+import com.beyondbridge.remote.input.RdpScancode
+import com.beyondbridge.remote.model.CodecMode
+import com.beyondbridge.remote.model.ConnectionProfile
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
+
+enum class RdpMouseButton {
+  LEFT,
+  RIGHT,
+  MIDDLE,
+  X1,
+  X2,
+}
+
+sealed interface RdpSessionState {
+  data object Idle : RdpSessionState
+  data class Connecting(
+    val hostLabel: String,
+    val detail: String = "正在建立安全连接",
+    val isReconnecting: Boolean = false,
+  ) : RdpSessionState
+  data class Connected(
+    val width: Int,
+    val height: Int,
+    val label: String,
+  ) : RdpSessionState
+  data class Disconnected(
+    val reason: String? = null,
+    val isTakeoverOrKick: Boolean = false,
+    val operatorName: String = "",
+    val endKind: String = "",
+  ) : RdpSessionState
+  data class HostUpdating(
+    val hostLabel: String,
+    val waitSeconds: Int = 0,
+    val detail: String = "更新完成后将自动重连",
+  ) : RdpSessionState
+  data class Error(val message: String) : RdpSessionState
+}
+
+data class CaretFocusState(
+  val valid: Boolean = false,
+  val x: Int = 0,
+  val y: Int = 0,
+  val height: Int = 0,
+  val desktopHeight: Int = 1080,
+)
+
+data class DirectCertPrompt(
+  val host: String,
+  val port: Int,
+  val fingerprint: String,
+  val previousFingerprint: String = "",
+  val isChanged: Boolean = false,
+)
+
+data class ExtendSessionOptions(
+  val enabled: Boolean = false,
+  val sessionId: String = "",
+  val placement: Int = DirectStreamProtocol.EXTEND_PLACEMENT_RIGHT,
+  val orientation: String = "landscape",
+  val scalePercent: Int = 125,
+  val fps: Int = 60,
+  val bitrateMbps: Int = 14,
+  val width: Int = 1920,
+  val height: Int = 1080,
+  val adaptiveCutout: Boolean = false,
+  val nativeMode: Boolean = true,
+  val preferredRoute: String = "",
+  val preferredAddr: String = "",
+)
+
+interface RdpEngine {
+  val sessionState: StateFlow<RdpSessionState>
+  val connectionStats: StateFlow<ConnectionStats>
+  val caretState: StateFlow<CaretFocusState>
+  val pendingCertPrompt: StateFlow<DirectCertPrompt?>
+    get() = EMPTY_CERT_PROMPT
+  val extendControlEvents: SharedFlow<DirectStreamProtocol.ExtendControlEvent>
+    get() = EMPTY_EXTEND_EVENTS
+
+  fun attachSurface(surface: Surface?, width: Int, height: Int)
+
+  fun detachSurface(ownerSurface: Surface)
+
+  /** Registers a callback invoked once a frame renders onto the active attached [Surface]. */
+  fun setSurfaceFrameRenderedListener(listener: ((Surface) -> Unit)?) = Unit
+
+  fun setCursorListener(listener: ((CursorVisualState) -> Unit)?)
+
+  fun setForeground(foreground: Boolean)
+
+  fun connect(profile: ConnectionProfile)
+
+  fun disconnect()
+
+  fun disconnect(lockRemoteIfEnabled: Boolean) = disconnect()
+
+  fun updateBitrateCap(targetBitrateMbps: Int, codecMode: CodecMode)
+
+  fun sendKey(key: RdpScancode, isDown: Boolean)
+
+  fun sendText(text: String)
+
+  fun sendPointerMove(x: Int, y: Int)
+
+  fun sendPointerButton(button: RdpMouseButton, isDown: Boolean, x: Int, y: Int)
+
+  fun sendPointerScroll(deltaX: Float, deltaY: Float, x: Int, y: Int)
+
+  fun syncClipboardToRemote()
+
+  fun forceSyncClipboardToRemote() = syncClipboardToRemote()
+
+  fun sendCtrlAltDel()
+
+  fun sendWinKeyTap()
+  fun switchRemoteDisplay() = Unit
+  fun switchRemoteSpace() = Unit
+
+  fun setClientAudioMuted(muted: Boolean) = Unit
+
+  fun setAutoSwitchRelay(enabled: Boolean) = Unit
+
+  fun setAggressivePunch(enabled: Boolean) = Unit
+
+  fun setPortForwards(
+    rules: List<com.beyondbridge.remote.model.PortForwardRule>,
+    onResult: (Result<List<com.beyondbridge.remote.model.PortForwardStatus>>) -> Unit = {},
+  ) = Unit
+
+  fun currentTunnelStatus(): com.beyondbridge.remote.tunnel.TunnelStatusSnapshot? = null
+
+  fun activeTunnelHandle(): Long = 0L
+
+  fun setDebugNetem(spec: String) = Unit
+
+  fun respondToDirectCertPrompt(trust: Boolean) = Unit
+
+  fun sendTouchFrame(contacts: List<DirectStreamProtocol.TouchContact>) = Unit
+
+  fun disconnectExtendDisplay() = disconnect(lockRemoteIfEnabled = false)
+
+  companion object {
+    private val EMPTY_CERT_PROMPT = MutableStateFlow<DirectCertPrompt?>(null)
+    private val EMPTY_EXTEND_EVENTS = MutableSharedFlow<DirectStreamProtocol.ExtendControlEvent>().asSharedFlow()
+  }
+}

@@ -1,14 +1,14 @@
 {
   "RT_GROUP_ICON": {
     "#1": {
-      "0000": "../../ldq-remote/assets/ldq-remote.ico"
+      "0000": "../../beyondbridge/assets/beyondbridge.ico"
     }
   },
   "RT_MANIFEST": {
     "#1": {
       "0409": {
         "identity": {
-          "name": "com.ldq.rdp.probe",
+          "name": "com.beyondbridge.remote.probe",
           "version": "0.1.0.0"
         },
         "description": "Beyond Bridge P2P Probe",

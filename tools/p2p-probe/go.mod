@@ -1,3 +1,3 @@
-module com.ldq/p2p-probe
+module com.beyondbridge/p2p-probe
 
 go 1.22

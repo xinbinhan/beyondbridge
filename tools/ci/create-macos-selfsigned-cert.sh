@@ -7,9 +7,9 @@ set -euo pipefail
 
 CN="Beyond Bridge Code Signing"
 DAYS=7300
-OUT_DIR="${HOME}/.config/ldq-remote-signing"
-P12_PASSWORD="${LDQ_MACOS_P12_PASSWORD:-}"
-PREFIX="ldq-macos-codesign"
+OUT_DIR="${HOME}/.config/beyondbridge-signing"
+P12_PASSWORD="${BEYONDBRIDGE_MACOS_P12_PASSWORD:-}"
+PREFIX="beyondbridge-macos-codesign"
 INSTALL_LOGIN_KEYCHAIN=0
 
 usage() {
@@ -19,9 +19,9 @@ Usage: create-macos-selfsigned-cert.sh [options]
 Options:
   --cn <name>              Certificate Common Name (default: "Beyond Bridge Code Signing")
   --days <days>            Validity days (default: 7300 / ~20 years)
-  --out-dir <dir>          Output directory outside git repo (default: ~/.config/ldq-remote-signing)
-  --prefix <name>          Output file basename (default: ldq-macos-codesign)
-  --password <pass>        PKCS#12 export password (or set LDQ_MACOS_P12_PASSWORD; auto-generated if empty)
+  --out-dir <dir>          Output directory outside git repo (default: ~/.config/beyondbridge-signing)
+  --prefix <name>          Output file basename (default: beyondbridge-macos-codesign)
+  --password <pass>        PKCS#12 export password (or set BEYONDBRIDGE_MACOS_P12_PASSWORD; auto-generated if empty)
   --install-keychain       On macOS, import into current login keychain with codesign ACL
   -h, --help               Show this help
 EOF
@@ -48,7 +48,7 @@ umask 077
 mkdir -p "$OUT_DIR"
 chmod 700 "$OUT_DIR"
 
-WORK_DIR="$(mktemp -d "${TMPDIR:-/tmp}/ldq-cert-gen-XXXXXX")"
+WORK_DIR="$(mktemp -d "${TMPDIR:-/tmp}/beyondbridge-cert-gen-XXXXXX")"
 cleanup() {
   rm -rf "$WORK_DIR"
 }
@@ -122,9 +122,9 @@ echo "Base64 (.p12.b64)   : ${B64_FILE}"
 echo "P12 Password        : ${P12_PASSWORD}"
 echo ""
 echo "GitHub Actions Secrets (for .github/workflows/release.yml & macos-ci.yml):"
-echo "  LDQ_MACOS_P12_BASE64   = contents of ${B64_FILE}"
-echo "  LDQ_MACOS_P12_PASSWORD = ${P12_PASSWORD}"
-echo "  LDQ_MACOS_CERT_SHA1    = ${LEAF_SHA1}   (optional guard)"
+echo "  BEYONDBRIDGE_MACOS_P12_BASE64   = contents of ${B64_FILE}"
+echo "  BEYONDBRIDGE_MACOS_P12_PASSWORD = ${P12_PASSWORD}"
+echo "  BEYONDBRIDGE_MACOS_CERT_SHA1    = ${LEAF_SHA1}   (optional guard)"
 echo ""
 echo "IMPORTANT: Keep ${P12_FILE} backed up outside the git repository."
 echo "Signing future updates with this exact .p12 keeps TCC permissions intact across upgrades."

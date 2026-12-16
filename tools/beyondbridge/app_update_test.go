@@ -1,0 +1,553 @@
+package main
+
+import (
+	"archive/zip"
+	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	stdruntime "runtime"
+	"strings"
+	"testing"
+)
+
+func TestCompareSemverAndMirrorNormalization(t *testing.T) {
+	if CompareSemver("0.1.0", "0.1.1") >= 0 {
+		t.Fatalf("expected 0.1.0 < 0.1.1")
+	}
+	if CompareSemver("v0.2.0-beta.1", "0.2.0-beta.2") >= 0 {
+		t.Fatalf("expected 0.2.0-beta.1 < 0.2.0-beta.2")
+	}
+	if CompareSemver("0.2.0-rc.1", "0.2.0") >= 0 {
+		t.Fatalf("expected prerelease < stable")
+	}
+	if CompareSemver("windows-v0.2.0", "0.2.0") != 0 {
+		t.Fatalf("expected windows-v0.2.0 == 0.2.0")
+	}
+	if CompareSemver("0.3.0", "0.2.9") <= 0 {
+		t.Fatalf("expected 0.3.0 > 0.2.9")
+	}
+
+	norm, err := NormalizeUpdateMirrorPrefix("ghfast.top")
+	if err != nil || norm != "https://ghfast.top/" {
+		t.Fatalf("NormalizeUpdateMirrorPrefix failed: norm=%q err=%v", norm, err)
+	}
+	if wrapped := resolveMirroredURL("https://github.com/a/b", norm); wrapped != "https://ghfast.top/https://github.com/a/b" {
+		t.Fatalf("unexpected mirrored url: %q", wrapped)
+	}
+	if _, err := NormalizeUpdateMirrorPrefix("ftp://invalid.example"); err == nil {
+		t.Fatalf("expected non-http scheme error")
+	}
+
+	tmpDir := t.TempDir()
+	portableExe := filepath.Join(tmpDir, "portable", "beyondbridge.exe")
+	if err := os.MkdirAll(filepath.Dir(portableExe), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if mode := detectInstallModeFromExePath(portableExe); mode != "portable" {
+		t.Fatalf("expected portable mode, got %q", mode)
+	}
+	instDir := filepath.Join(tmpDir, "installed")
+	if err := os.MkdirAll(instDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(instDir, "unins000.exe"), []byte("unins"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if mode := detectInstallModeFromExePath(filepath.Join(instDir, "beyondbridge.exe")); mode != "installer" {
+		t.Fatalf("expected installer mode, got %q", mode)
+	}
+}
+
+func TestSanitizeProcessTempDirResetsMissingOrSandboxPath(t *testing.T) {
+	if stdruntime.GOOS == "windows" {
+		return
+	}
+	origTMP := os.Getenv("TMPDIR")
+	defer func() {
+		if origTMP != "" {
+			_ = os.Setenv("TMPDIR", origTMP)
+		} else {
+			_ = os.Unsetenv("TMPDIR")
+		}
+	}()
+
+	_ = os.Setenv("TMPDIR", "/private/tmp/PKInstallSandbox.missing/tmp")
+	got := sanitizeProcessTempDir()
+	if got == "" || strings.Contains(got, "PKInstallSandbox") {
+		t.Fatalf("expected stale PKInstallSandbox TMPDIR reset, got %q", got)
+	}
+	dir, err := os.MkdirTemp("", "beyondbridge-sanitize-test-*")
+	if err != nil {
+		t.Fatalf("MkdirTemp failed after sanitizeProcessTempDir: %v", err)
+	}
+	_ = os.RemoveAll(dir)
+}
+
+func TestCheckAndInstallWindowsUpdateOverLocalHTTP(t *testing.T) {
+	origVer := appVersion
+	appVersion = "v0.1.0"
+	defer func() { appVersion = origVer }()
+
+	setupPayload := []byte("fake-setup-installer-binary-v0.2.0")
+	setupSum := sha256.Sum256(setupPayload)
+	setupSHA := hex.EncodeToString(setupSum[:])
+
+	var zipBuf bytes.Buffer
+	zw := zip.NewWriter(&zipBuf)
+	zf, err := zw.Create("beyondbridge-v0.2.0-windows-" + stdruntime.GOARCH + "/beyondbridge.exe")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _ = zf.Write([]byte("new-portable-exe"))
+	_ = zw.Close()
+	portableBytes := zipBuf.Bytes()
+	portSum := sha256.Sum256(portableBytes)
+	portSHA := hex.EncodeToString(portSum[:])
+
+	var srvURL string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/manifest.json":
+			tgtMap := map[string]WindowsManifestTarget{
+				stdruntime.GOARCH: {
+					Version:     "0.2.0",
+					Tag:         "windows-v0.2.0",
+					PublishedAt: "2026-12-01T10:00:00Z",
+					Notes:       "Windows 单独更新说明",
+					Setup: &UpdateAsset{
+						Name:   "beyondbridge-v0.2.0-windows-" + stdruntime.GOARCH + "-setup.exe",
+						URL:    srvURL + "/setup.exe",
+						SHA256: setupSHA,
+						Size:   int64(len(setupPayload)),
+					},
+					Portable: &UpdateAsset{
+						Name:   "beyondbridge-v0.2.0-windows-" + stdruntime.GOARCH + "-portable.zip",
+						URL:    srvURL + "/portable.zip",
+						SHA256: portSHA,
+						Size:   int64(len(portableBytes)),
+					},
+				},
+			}
+			m := UpdateManifest{
+				SchemaVersion: 1,
+				Repository:    "LDQONJ/ldq-remote",
+				Windows:       tgtMap,
+				Darwin:        tgtMap,
+			}
+			_ = json.NewEncoder(w).Encode(m)
+		case "/setup.exe":
+			_, _ = w.Write(setupPayload)
+		case "/portable.zip":
+			_, _ = w.Write(portableBytes)
+		case "/bad-sha.json":
+			badMap := map[string]WindowsManifestTarget{
+				stdruntime.GOARCH: {
+					Version: "0.2.0",
+					Tag:     "windows-v0.2.0",
+					Portable: &UpdateAsset{
+						Name:   "beyondbridge-v0.2.0-windows-" + stdruntime.GOARCH + "-portable.zip",
+						URL:    srvURL + "/portable.zip",
+						SHA256: strings.Repeat("0", 64),
+						Size:   int64(len(portableBytes)),
+					},
+				},
+			}
+			m := UpdateManifest{
+				SchemaVersion: 1,
+				Repository:    "LDQONJ/ldq-remote",
+				Windows:       badMap,
+				Darwin:        badMap,
+			}
+			_ = json.NewEncoder(w).Encode(m)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+	srvURL = srv.URL
+
+	// 1. Check & apply portable update (using injected portable executor hook).
+	var executedStaging string
+	app := &App{
+		pipeName:          `\\.\pipe\beyondbridge-update-test-nonexistent`,
+		stateDirOverride:  t.TempDir(),
+		updateManifestURL: srvURL + "/manifest.json",
+		updateHTTPClient:  srv.Client(),
+		updateExecPortable: func(stagingDir, appDir string) error {
+			executedStaging = locatePortablePayloadDir(stagingDir)
+			if _, statErr := os.Stat(filepath.Join(executedStaging, "beyondbridge.exe")); statErr != nil {
+				return statErr
+			}
+			return nil
+		},
+	}
+
+	st, err := app.CheckAppUpdate(true)
+	if err != nil {
+		t.Fatalf("CheckAppUpdate: %v", err)
+	}
+	if !st.HasUpdate || st.LatestVersion != "0.2.0" || st.ReleaseNotes != "Windows 单独更新说明" {
+		t.Fatalf("unexpected check result: %+v", st)
+	}
+
+	if _, err := app.InstallAppUpdate(); err != nil {
+		t.Fatalf("InstallAppUpdate(portable): %v", err)
+	}
+	if executedStaging == "" {
+		t.Fatalf("expected portable updater hook to be invoked")
+	}
+
+	// 2. Reject update when SHA-256 checksum mismatches.
+	badApp := &App{
+		pipeName:          `\\.\pipe\beyondbridge-update-test-nonexistent`,
+		stateDirOverride:  t.TempDir(),
+		updateManifestURL: srvURL + "/bad-sha.json",
+		updateHTTPClient:  srv.Client(),
+	}
+	if _, err := badApp.InstallAppUpdate(); err == nil || !strings.Contains(err.Error(), "SHA-256") {
+		t.Fatalf("expected SHA-256 mismatch error, got %v", err)
+	}
+}
+
+func TestExtractPortableZipRejectsTraversal(t *testing.T) {
+	var buf bytes.Buffer
+	zw := zip.NewWriter(&buf)
+	zf, err := zw.Create("../../evil.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _ = zf.Write([]byte("bad"))
+	_ = zw.Close()
+
+	zipPath := filepath.Join(t.TempDir(), "traversal.zip")
+	if err := os.WriteFile(zipPath, buf.Bytes(), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := extractPortableZip(zipPath, filepath.Join(t.TempDir(), "out")); err == nil {
+		t.Fatalf("expected path traversal rejection")
+	}
+}
+
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(req *http.Request) (*http.Response, error) {
+	return f(req)
+}
+
+func TestBuiltInGitHubMirrorAutoFallback(t *testing.T) {
+	origVer := appVersion
+	appVersion = "v0.1.0"
+	defer func() { appVersion = origVer }()
+
+	rawTarget := "https://github.com/@@COMPATIBILITY_LITERAL_0@@/ldq-remote/releases/download/latest-manifest/update-manifest.json"
+	cands := buildGitHubFetchCandidates(rawTarget, "", "")
+	if len(cands) != len(builtInGitHubMirrors)+1 {
+		t.Fatalf("expected %d candidates, got %d (%+v)", len(builtInGitHubMirrors)+1, len(cands), cands)
+	}
+	if cands[len(cands)-1].URL != rawTarget || cands[len(cands)-1].MirrorPrefix != "" {
+		t.Fatalf("expected direct GitHub URL as final fallback, got %+v", cands[len(cands)-1])
+	}
+	if nonGH := buildGitHubFetchCandidates("https://cdn.example.net/manifest.json", "", ""); len(nonGH) != 1 || nonGH[0].URL != "https://cdn.example.net/manifest.json" {
+		t.Fatalf("expected non-GitHub URL to bypass built-in mirrors, got %+v", nonGH)
+	}
+
+	var zipBuf bytes.Buffer
+	zw := zip.NewWriter(&zipBuf)
+	zf, err := zw.Create("beyondbridge.exe")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _ = zf.Write([]byte("valid-mirror-payload"))
+	_ = zw.Close()
+	validZip := zipBuf.Bytes()
+	validSum := sha256.Sum256(validZip)
+	validSHA := hex.EncodeToString(validSum[:])
+
+	mirrorTargetMap := map[string]WindowsManifestTarget{
+		stdruntime.GOARCH: {
+			Version: "0.3.0",
+			Tag:     "windows-v0.3.0",
+			Portable: &UpdateAsset{
+				Name:   "beyondbridge-portable.zip",
+				URL:    "https://github.com/@@COMPATIBILITY_LITERAL_0@@/ldq-remote/releases/download/windows-v0.3.0/ldq-remote-portable.zip",
+				SHA256: validSHA,
+				Size:   int64(len(validZip)),
+			},
+		},
+	}
+	manifestBytes, _ := json.Marshal(UpdateManifest{
+		SchemaVersion: 1,
+		Repository:    "LDQONJ/ldq-remote",
+		Windows:       mirrorTargetMap,
+		Darwin:        mirrorTargetMap,
+	})
+
+	var triedManifest []string
+	var triedPackage []string
+	app := &App{
+		pipeName:          `\\.\pipe\beyondbridge-update-fallback-nonexistent`,
+		stateDirOverride:  t.TempDir(),
+		updateManifestURL: rawTarget,
+		updateExecPortable: func(stagingDir, appDir string) error {
+			return nil
+		},
+		updateHTTPClient: &http.Client{
+			Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+				u := req.URL.String()
+				makeResp := func(status int, body []byte) *http.Response {
+					return &http.Response{
+						StatusCode:    status,
+						Body:          io.NopCloser(bytes.NewReader(body)),
+						ContentLength: int64(len(body)),
+						Header:        make(http.Header),
+					}
+				}
+				if strings.Contains(u, "update-manifest.json") {
+					triedManifest = append(triedManifest, req.URL.Host)
+					switch req.URL.Host {
+					case "gh-proxy.com":
+						return makeResp(http.StatusBadGateway, []byte("bad gateway")), nil
+					case "ghfast.top":
+						return makeResp(http.StatusOK, []byte("<html>not json</html>")), nil
+					case "githubproxy.cc":
+						return makeResp(http.StatusOK, manifestBytes), nil
+					}
+				} else if strings.Contains(u, "beyondbridge-portable.zip") {
+					triedPackage = append(triedPackage, req.URL.Host)
+					// First try should reuse githubproxy.cc; force a SHA mismatch there to ensure package failover too!
+					if req.URL.Host == "githubproxy.cc" {
+						return makeResp(http.StatusOK, []byte("corrupted-zip-data")), nil
+					}
+					if req.URL.Host == "ghfast.top" {
+						return makeResp(http.StatusOK, validZip), nil
+					}
+				}
+				return makeResp(http.StatusServiceUnavailable, []byte("unavailable")), nil
+			}),
+		},
+	}
+
+	st, err := app.CheckAppUpdate(true)
+	if err != nil {
+		t.Fatalf("CheckAppUpdate expected fallback success, got %v", err)
+	}
+	if !st.HasUpdate || st.LatestVersion != "0.3.0" {
+		t.Fatalf("unexpected manifest state after mirror fallback: %+v", st)
+	}
+	if len(triedManifest) != 3 || app.lastGoodMirror != "https://githubproxy.cc/" {
+		t.Fatalf("expected 3 manifest attempts ending on githubproxy.cc, got tried=%v lastGood=%q", triedManifest, app.lastGoodMirror)
+	}
+
+	if _, err := app.InstallAppUpdate(); err != nil {
+		t.Fatalf("InstallAppUpdate expected package failover on SHA mismatch to succeed, got %v (tried=%v)", err, triedPackage)
+	}
+	if app.lastGoodMirror != "https://ghfast.top/" {
+		t.Fatalf("expected lastGoodMirror updated to ghfast.top after package fallback, got %q", app.lastGoodMirror)
+	}
+}
+
+func TestSelectManifestTargetAndAssetForDarwin(t *testing.T) {
+	if CompareSemver("darwin-v0.2.0", "0.2.0") != 0 {
+		t.Fatalf("expected darwin-v0.2.0 == 0.2.0")
+	}
+
+	m := UpdateManifest{
+		Darwin: map[string]WindowsManifestTarget{
+			"arm64": {
+				Version: "0.2.1",
+				Tag:     "darwin-v0.2.1",
+				DMG: &UpdateAsset{
+					Name: "beyondbridge-v0.2.1-darwin-arm64.dmg",
+					URL:  "https://example.invalid/beyondbridge-v0.2.1-darwin-arm64.dmg",
+				},
+				Portable: &UpdateAsset{
+					Name: "beyondbridge-v0.2.1-darwin-arm64.zip",
+					URL:  "https://example.invalid/beyondbridge-v0.2.1-darwin-arm64.zip",
+				},
+			},
+		},
+	}
+	tgt, ok := selectManifestTargetForOS(m, "darwin", "arm64")
+	if !ok || tgt.Version != "0.2.1" {
+		t.Fatalf("selectManifestTargetForOS(darwin/arm64) failed: ok=%v tgt=%+v", ok, tgt)
+	}
+	asset := selectPlatformUpdateAsset(tgt, "darwin", "portable")
+	if asset == nil || !strings.HasSuffix(asset.Name, ".dmg") {
+		t.Fatalf("expected darwin asset selection to prefer DMG, got %+v", asset)
+	}
+}
+
+func TestInstalledMacUpdatePrefersOfficialPKG(t *testing.T) {
+	target := WindowsManifestTarget{Setup: &UpdateAsset{Name: "BB.pkg", URL: "https://example.invalid/BB.pkg"}, DMG: &UpdateAsset{Name: "BB.dmg", URL: "https://example.invalid/BB.dmg"}}
+	if got := selectPlatformUpdateAsset(target, "darwin", "installer"); got != target.Setup {
+		t.Fatal("installed Mac should use PKG")
+	}
+	if got := selectPlatformUpdateAsset(target, "darwin", "portable"); got != target.DMG {
+		t.Fatal("portable selection changed")
+	}
+}
+
+func TestDarwinSelfUpdatePlanAndScriptGeneration(t *testing.T) {
+	if got := classifyDarwinUpdatePackage("/tmp/beyondbridge-v0.2.0-darwin-arm64.dmg"); got != "dmg" {
+		t.Fatalf("classify .dmg = %q", got)
+	}
+	if got := classifyDarwinUpdatePackage("/tmp/beyondbridge-v0.2.0-darwin-arm64.tar.gz"); got != "tar.gz" {
+		t.Fatalf("classify .tar.gz = %q", got)
+	}
+	if got := classifyDarwinUpdatePackage("/tmp/beyondbridge-v0.2.0-darwin-arm64.pkg"); got != "pkg" {
+		t.Fatalf("classify .pkg = %q", got)
+	}
+	if got := classifyDarwinUpdatePackage("/tmp/beyondbridge-portable.zip"); got != "zip" {
+		t.Fatalf("classify .zip = %q", got)
+	}
+
+	wantApp := filepath.Join(string(filepath.Separator), "Applications", "BB远控.app")
+	if got := resolveDarwinEnclosingAppBundle(filepath.Join(wantApp, "Contents", "MacOS", "beyondbridge")); got != wantApp {
+		t.Fatalf("resolveDarwinEnclosingAppBundle(exe) = %q, want %q", got, wantApp)
+	}
+	if got := resolveDarwinEnclosingAppBundle("/usr/local/bin/beyondbridge"); got != "" {
+		t.Fatalf("expected non-bundle binary to return empty, got %q", got)
+	}
+
+	if shouldRequireAdminForDarwinUpdate("dmg", 501, false, false, true) {
+		t.Fatalf("standalone user-writable dmg update should not require admin")
+	}
+	if !shouldRequireAdminForDarwinUpdate("dmg", 501, true, false, true) {
+		t.Fatalf("system daemon present must require admin")
+	}
+	if !shouldRequireAdminForDarwinUpdate("pkg", 501, false, false, true) {
+		t.Fatalf("pkg installer must require admin")
+	}
+	if !shouldRequireAdminForDarwinUpdate("zip", 501, false, false, false) {
+		t.Fatalf("non-writable target bundle must require admin")
+	}
+
+	script := buildDarwinSelfUpdateScript(darwinUpdatePlan{
+		PkgKind:       "dmg",
+		PkgPath:       "/tmp/upd/BB远控'test.dmg",
+		CleanupDir:    "/tmp/upd",
+		TargetAppPath: "/Applications/BB远控.app",
+		AppPID:        4321,
+		ConsoleUID:    501,
+		ConsoleUser:   "alice",
+		ConsoleHome:   "/Users/alice",
+		WasMinimized:  true,
+		NeedsAdmin:    true,
+		LogPath:       "/Library/Logs/beyondbridge/update.log",
+	}, "/tmp/work")
+
+	for _, needle := range []string{
+		`PKG_PATH='/tmp/upd/BB远控'\''test.dmg'`,
+		`TARGET_APP='/Applications/BB远控.app'`,
+		`WAS_MINIMIZED='1'`,
+		`service notify-updating`,
+		`pkill -TERM -x "beyondbridge-viewer"`,
+		`Contents/Helpers/beyondbridge-streamer`,
+		`--restore-audio --restore-displays`,
+		`codesign --verify --deep --strict`,
+		`service sync-installed -notify-updating=false -start="$START_FLAG"`,
+		`/bin/launchctl asuser "$CONSOLE_UID" /usr/bin/sudo -H -u "#$CONSOLE_UID" /usr/bin/env -u TMPDIR /usr/bin/open "${OPEN_ARGS[@]}"`,
+	} {
+		if !strings.Contains(script, needle) {
+			t.Fatalf("expected generated update script to contain %q", needle)
+		}
+	}
+}
+
+func TestEvaluateDarwinStartupServiceSync(t *testing.T) {
+	base := darwinStartupSyncInput{
+		ServiceInstalled:     true,
+		ServiceRunning:       true,
+		ServerAddr:           "p2p-1.example.com:34880",
+		SavedAppExeDir:       "/Applications/BB远控.app/Contents/MacOS",
+		SavedAppDirValid:     true,
+		BundleServiceExe:     "/Applications/BB远控.app/Contents/MacOS/beyondbridge-service",
+		InstalledServiceExe:  "/Library/Application Support/beyondbridge/bin/beyondbridge-service",
+		BundleVersion:        "v0.2.0",
+		InstalledVersion:     "v0.1.9",
+		BundleSvcModTimeUnix: 1000,
+		InstSvcModTimeUnix:   900,
+		BundleSvcSHA256:      "aaa",
+		InstSvcSHA256:        "bbb",
+		BundleStrModTimeUnix: 1000,
+		InstStrModTimeUnix:   900,
+		BundleStrSHA256:      "ccc",
+		InstStrSHA256:        "ddd",
+	}
+
+	sync, start, reason := evaluateDarwinStartupServiceSync(base)
+	if !sync || !start || !strings.HasPrefix(reason, "version_upgrade") {
+		t.Fatalf("expected version_upgrade sync+start, got sync=%v start=%v reason=%q", sync, start, reason)
+	}
+
+	// Older .app must never downgrade system daemon.
+	older := base
+	older.BundleVersion = "v0.1.8"
+	if sync, _, reason := evaluateDarwinStartupServiceSync(older); sync || reason != "bundle_older" {
+		t.Fatalf("expected older bundle skip, got sync=%v reason=%q", sync, reason)
+	}
+
+	// Same semver + older bundle mtime (dev hotpatch installed directly into /Library) must stay untouched.
+	hotpatched := base
+	hotpatched.BundleVersion = "v0.1.0"
+	hotpatched.InstalledVersion = "v0.1.0"
+	hotpatched.BundleSvcModTimeUnix = 1000
+	hotpatched.InstSvcModTimeUnix = 2000
+	hotpatched.BundleStrModTimeUnix = 1000
+	hotpatched.InstStrModTimeUnix = 2000
+	if sync, _, reason := evaluateDarwinStartupServiceSync(hotpatched); sync {
+		t.Fatalf("expected dev hotpatch newer system bin not to be overwritten, got reason=%q", reason)
+	}
+
+	// Same semver + newer bundle streamer binary (e.g. CI preview / Finder overwrite) must sync.
+	previewOverwrite := hotpatched
+	previewOverwrite.BundleSvcSHA256 = hotpatched.InstSvcSHA256
+	previewOverwrite.BundleStrModTimeUnix = 3000
+	if sync, _, reason := evaluateDarwinStartupServiceSync(previewOverwrite); !sync || reason != "streamer_binary_newer" {
+		t.Fatalf("expected streamer_binary_newer sync, got sync=%v reason=%q", sync, reason)
+	}
+
+	// Same binaries, user relocated .app from Downloads -> Applications and removed old Downloads copy.
+	relocated := base
+	relocated.BundleVersion = "v0.1.9"
+	relocated.InstSvcSHA256 = relocated.BundleSvcSHA256
+	relocated.InstStrSHA256 = relocated.BundleStrSHA256
+	relocated.SavedAppExeDir = "/Users/alice/Downloads/BB远控.app/Contents/MacOS"
+	relocated.SavedAppDirValid = false
+	relocated.ServiceRunning = false
+	relocated.DisableBootAutostart = true
+	syncReloc, startReloc, reasonReloc := evaluateDarwinStartupServiceSync(relocated)
+	if !syncReloc || startReloc || reasonReloc != "bundle_relocated" {
+		t.Fatalf("expected bundle_relocated sync without autostart, got sync=%v start=%v reason=%q", syncReloc, startReloc, reasonReloc)
+	}
+}
+
+func TestExtractPortableZipRejectsEscapingSymlink(t *testing.T) {
+	var buf bytes.Buffer
+	zw := zip.NewWriter(&buf)
+	hdr := &zip.FileHeader{
+		Name:   "BB远控.app/Contents/badlink",
+		Method: zip.Deflate,
+	}
+	hdr.SetMode(os.ModeSymlink | 0o777)
+	zf, err := zw.CreateHeader(hdr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _ = zf.Write([]byte("../../../../etc/passwd"))
+	_ = zw.Close()
+
+	zipPath := filepath.Join(t.TempDir(), "symlink-escape.zip")
+	if err := os.WriteFile(zipPath, buf.Bytes(), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := extractPortableZip(zipPath, filepath.Join(t.TempDir(), "out")); err == nil {
+		t.Fatalf("expected escaping symlink in zip to be rejected")
+	}
+}

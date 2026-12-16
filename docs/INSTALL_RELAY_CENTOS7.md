@@ -4,7 +4,7 @@
 
 ## 下载和安装
 
-在 [v0.2.12 的 Assets](https://github.com/xinbinhan/ldq-remote/releases/tag/v0.2.12) 下载这两个文件，上传到服务器同一目录（例如 `/root/`）：
+在 [v0.2.12 的 Assets](https://github.com/xinbinhan/beyondbridge/releases/tag/v0.2.12) 下载这两个文件，上传到服务器同一目录（例如 `/root/`）：
 
 - `bb-relay-centos7-offline-v0.2.12-install.sh`：约 5.9 MB，包含服务程序的纯 ASCII 文本离线包，适合 lrzsz。
 - `bb-relay-centos7-offline-v0.2.12-install.sh.sha256`：配套校验文件。

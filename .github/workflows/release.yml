@@ -10,6 +10,11 @@ on:
       - 'relay-v[0-9]*.[0-9]*.[0-9]*'
   workflow_dispatch:
     inputs:
+      android_legacy_package:
+        description: Build the signed Android migration bridge for the legacy application ID
+        required: false
+        default: false
+        type: boolean
       target:
         description: '发布端范围（desktop=Windows+macOS / auto=按Tag前缀识别 / all / windows / darwin / android / relay）'
         required: false
@@ -205,7 +210,7 @@ jobs:
             HAS_CUSTOM_NOTES="true"
           fi
 
-          NOTES_DELIM="__LDQ_NOTES_$(date +%s)_$$__"
+          NOTES_DELIM="__BEYONDBRIDGE_NOTES_$(date +%s)_$$__"
           {
             echo "tag=${TAG}"
             echo "semver=${SEMVER}"
@@ -236,14 +241,14 @@ jobs:
       - name: Setup Go
         uses: actions/setup-go@v5
         with:
-          go-version-file: tools/ldq-remote-service/go.mod
-          cache-dependency-path: tools/ldq-remote-service/go.sum
+          go-version-file: tools/beyondbridge-service/go.mod
+          cache-dependency-path: tools/beyondbridge-service/go.sum
 
       - name: Run Linux Go unit tests
         shell: bash
         run: |
           set -euo pipefail
-          (cd tools/ldq-remote-service && go test -count=1 ./...)
+          (cd tools/beyondbridge-service && go test -count=1 ./...)
           (cd tools/p2p-probe && go test -count=1 ./...)
 
       - name: Build Linux amd64 & arm64 relay binaries
@@ -261,8 +266,8 @@ jobs:
         run: |
           set -euo pipefail
           TAG="$ARTIFACT_TAG"
-          AMD64_BIN="dist/ldq-remote-relay-${TAG}-linux-amd64"
-          ARM64_BIN="dist/ldq-remote-relay-${TAG}-linux-arm64"
+          AMD64_BIN="dist/beyondbridge-relay-${TAG}-linux-amd64"
+          ARM64_BIN="dist/beyondbridge-relay-${TAG}-linux-arm64"
           chmod +x "$AMD64_BIN" "$ARM64_BIN"
           file "$AMD64_BIN" "$ARM64_BIN"
           ls -lh "$AMD64_BIN" "$ARM64_BIN"
@@ -271,7 +276,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: linux-relay-binaries
-          path: dist/ldq-remote-relay-*
+          path: dist/beyondbridge-relay-*
           if-no-files-found: error
 
   windows-build:
@@ -290,10 +295,10 @@ jobs:
       - name: Setup Go
         uses: actions/setup-go@v5
         with:
-          go-version-file: tools/ldq-remote-service/go.mod
+          go-version-file: tools/beyondbridge-service/go.mod
           cache-dependency-path: |
-            tools/ldq-remote-service/go.sum
-            tools/ldq-remote/go.sum
+            tools/beyondbridge-service/go.sum
+            tools/beyondbridge/go.sum
 
       - name: Install go-winres
         shell: pwsh
@@ -353,9 +358,9 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
-          node --test tools/ldq-remote/frontend/service_start_test.mjs
+          node --test tools/beyondbridge/frontend/service_start_test.mjs
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          foreach ($mod in @("tools/ldq-remote-service", "tools/ldq-remote", "tools/p2p-probe")) {
+          foreach ($mod in @("tools/beyondbridge-service", "tools/beyondbridge", "tools/p2p-probe")) {
             Write-Host "==> go test ($mod)"
             Push-Location $mod
             try {
@@ -374,8 +379,8 @@ jobs:
         run: |
           $tag = $env:ARTIFACT_TAG
           $arch = $env:MATRIX_ARCH
-          $setupExe = "dist\beyond-bridge-$tag-windows-$arch-setup.exe"
-          $portableZip = "dist\beyond-bridge-$tag-windows-$arch-portable.zip"
+          $setupExe = "dist\beyondbridge-$tag-windows-$arch-setup.exe"
+          $portableZip = "dist\beyondbridge-$tag-windows-$arch-portable.zip"
           foreach ($f in @($setupExe, $portableZip)) {
             if (-not (Test-Path $f -PathType Leaf)) {
               throw "Expected Windows release asset missing: $f"
@@ -388,8 +393,8 @@ jobs:
         with:
           name: windows-${{ matrix.arch }}-packages
           path: |
-            dist/beyond-bridge-*-windows-${{ matrix.arch }}-setup.exe
-            dist/beyond-bridge-*-windows-${{ matrix.arch }}-portable.zip
+            dist/beyondbridge-*-windows-${{ matrix.arch }}-setup.exe
+            dist/beyondbridge-*-windows-${{ matrix.arch }}-portable.zip
           if-no-files-found: error
 
   darwin-build:
@@ -408,20 +413,20 @@ jobs:
       - name: Setup Go
         uses: actions/setup-go@v5
         with:
-          go-version-file: tools/ldq-remote-service/go.mod
+          go-version-file: tools/beyondbridge-service/go.mod
           cache-dependency-path: |
-            tools/ldq-remote-service/go.sum
-            tools/ldq-remote/go.sum
+            tools/beyondbridge-service/go.sum
+            tools/beyondbridge/go.sum
 
       - name: Run macOS Swift and Go unit tests
         if: matrix.arch == 'arm64'
         shell: bash
         run: |
           set -euo pipefail
-          node --test tools/ldq-remote/frontend/service_start_test.mjs
-          (cd tools/ldq-remote-streamer-macos && swift test)
-          (cd tools/ldq-remote-service && go test -count=1 ./...)
-          (cd tools/ldq-remote && CGO_ENABLED=1 go test -count=1 ./...)
+          node --test tools/beyondbridge/frontend/service_start_test.mjs
+          (cd tools/beyondbridge-streamer-macos && swift test)
+          (cd tools/beyondbridge-service && go test -count=1 ./...)
+          (cd tools/beyondbridge && CGO_ENABLED=1 go test -count=1 ./...)
 
       - name: Build, sign & package macOS DMG and portable ZIP (${{ matrix.arch }})
         shell: bash
@@ -429,17 +434,17 @@ jobs:
           RELEASE_SEMVER: ${{ needs.prepare.outputs.semver }}
           ARTIFACT_TAG: ${{ needs.prepare.outputs.artifact_tag }}
           MATRIX_ARCH: ${{ matrix.arch }}
-          LDQ_MACOS_P12_BASE64: ${{ secrets.LDQ_MACOS_P12_BASE64 }}
-          LDQ_MACOS_P12_PASSWORD: ${{ secrets.LDQ_MACOS_P12_PASSWORD }}
-          LDQ_MACOS_CERT_SHA1: ${{ secrets.LDQ_MACOS_CERT_SHA1 }}
+          BEYONDBRIDGE_MACOS_P12_BASE64: ${{ secrets.BEYONDBRIDGE_MACOS_P12_BASE64 || secrets.LDQ_MACOS_P12_BASE64 }}
+          BEYONDBRIDGE_MACOS_P12_PASSWORD: ${{ secrets.BEYONDBRIDGE_MACOS_P12_PASSWORD || secrets.LDQ_MACOS_P12_PASSWORD }}
+          BEYONDBRIDGE_MACOS_CERT_SHA1: ${{ secrets.BEYONDBRIDGE_MACOS_CERT_SHA1 || secrets.LDQ_MACOS_CERT_SHA1 }}
           APPLE_CODESIGN_IDENTITY: ${{ secrets.APPLE_CODESIGN_IDENTITY }}
         run: |
           set -euo pipefail
-          if [[ -z "${LDQ_MACOS_P12_BASE64:-}" && -z "${APPLE_CODESIGN_IDENTITY:-}" ]]; then
-            echo "::warning title=macOS Persistent Signing Not Configured::Secrets LDQ_MACOS_P12_BASE64 + LDQ_MACOS_P12_PASSWORD (or APPLE_CODESIGN_IDENTITY) are not set; falling back to ad-hoc signing where TCC permissions reset on upgrade."
+          if [[ -z "${BEYONDBRIDGE_MACOS_P12_BASE64:-}" && -z "${APPLE_CODESIGN_IDENTITY:-}" ]]; then
+            echo "::warning title=macOS Persistent Signing Not Configured::Secrets BEYONDBRIDGE_MACOS_P12_BASE64 + BEYONDBRIDGE_MACOS_P12_PASSWORD (or APPLE_CODESIGN_IDENTITY) are not set; falling back to ad-hoc signing where TCC permissions reset on upgrade."
           fi
           EXTRA_SIGN_ARGS=()
-          if [[ -n "${LDQ_MACOS_P12_BASE64:-}" || -n "${APPLE_CODESIGN_IDENTITY:-}" ]]; then
+          if [[ -n "${BEYONDBRIDGE_MACOS_P12_BASE64:-}" || -n "${APPLE_CODESIGN_IDENTITY:-}" ]]; then
             EXTRA_SIGN_ARGS+=(--require-cert)
           fi
           bash tools/ci/package-macos-release.sh \
@@ -457,9 +462,9 @@ jobs:
           MATRIX_ARCH: ${{ matrix.arch }}
         run: |
           set -euo pipefail
-          DMG="dist/beyond-bridge-${ARTIFACT_TAG}-darwin-${MATRIX_ARCH}.dmg"
-          PKG="dist/beyond-bridge-${ARTIFACT_TAG}-darwin-${MATRIX_ARCH}.pkg"
-          ZIP="dist/beyond-bridge-${ARTIFACT_TAG}-darwin-${MATRIX_ARCH}-portable.zip"
+          DMG="dist/beyondbridge-${ARTIFACT_TAG}-darwin-${MATRIX_ARCH}.dmg"
+          PKG="dist/beyondbridge-${ARTIFACT_TAG}-darwin-${MATRIX_ARCH}.pkg"
+          ZIP="dist/beyondbridge-${ARTIFACT_TAG}-darwin-${MATRIX_ARCH}-portable.zip"
           test -f "$DMG"
           test -f "$PKG"
           test -f "$ZIP"
@@ -476,9 +481,9 @@ jobs:
         with:
           name: darwin-${{ matrix.arch }}-packages
           path: |
-            dist/beyond-bridge-*-darwin-${{ matrix.arch }}.dmg
-            dist/beyond-bridge-*-darwin-${{ matrix.arch }}.pkg
-            dist/beyond-bridge-*-darwin-${{ matrix.arch }}-portable.zip
+            dist/beyondbridge-*-darwin-${{ matrix.arch }}.dmg
+            dist/beyondbridge-*-darwin-${{ matrix.arch }}.pkg
+            dist/beyondbridge-*-darwin-${{ matrix.arch }}-portable.zip
           if-no-files-found: error
 
   android-arm64:
@@ -511,8 +516,8 @@ jobs:
       - name: Setup Go
         uses: actions/setup-go@v5
         with:
-          go-version-file: tools/ldq-remote-service/go.mod
-          cache-dependency-path: tools/ldq-remote-service/go.sum
+          go-version-file: tools/beyondbridge-service/go.mod
+          cache-dependency-path: tools/beyondbridge-service/go.sum
 
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
@@ -524,15 +529,16 @@ jobs:
           chmod +x gradlew
           ./gradlew :app:testDebugUnitTest --no-daemon --console=plain
 
-      - name: Build libldqtunnel.so & arm64-v8a APK
+      - name: Build libbeyondbridgetunnel.so & arm64-v8a APK
         shell: bash
         env:
           RELEASE_SEMVER: ${{ needs.prepare.outputs.semver }}
           ARTIFACT_TAG: ${{ needs.prepare.outputs.artifact_tag }}
-          KEYSTORE_B64: ${{ secrets.LDQ_REMOTE_KEYSTORE_BASE64 }}
-          KEYSTORE_PASS: ${{ secrets.LDQ_REMOTE_KEYSTORE_PASSWORD }}
-          KEY_ALIAS: ${{ secrets.LDQ_REMOTE_KEY_ALIAS }}
-          KEY_PASS: ${{ secrets.LDQ_REMOTE_KEY_PASSWORD }}
+          BEYONDBRIDGE_ANDROID_LEGACY_PACKAGE: ${{ inputs.android_legacy_package }}
+          KEYSTORE_B64: ${{ secrets.BEYONDBRIDGE_REMOTE_KEYSTORE_BASE64 || secrets.LDQ_REMOTE_KEYSTORE_BASE64 }}
+          KEYSTORE_PASS: ${{ secrets.BEYONDBRIDGE_REMOTE_KEYSTORE_PASSWORD || secrets.LDQ_REMOTE_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.BEYONDBRIDGE_REMOTE_KEY_ALIAS || secrets.LDQ_REMOTE_KEY_ALIAS }}
+          KEY_PASS: ${{ secrets.BEYONDBRIDGE_REMOTE_KEY_PASSWORD || secrets.LDQ_REMOTE_KEY_PASSWORD }}
         run: |
           set -euo pipefail
           HAS_SIGNING="false"
@@ -541,15 +547,15 @@ jobs:
           fi
 
           if [[ "$HAS_SIGNING" == "true" ]]; then
-            KEYSTORE_FILE="${RUNNER_TEMP}/ldq-release.jks"
+            KEYSTORE_FILE="${RUNNER_TEMP}/beyondbridge-release.jks"
             printf '%s' "$KEYSTORE_B64" | tr -d '\r\n ' | base64 -d > "$KEYSTORE_FILE"
-            export LDQ_REMOTE_KEYSTORE_PATH="$KEYSTORE_FILE"
-            export LDQ_REMOTE_KEYSTORE_PASSWORD="$KEYSTORE_PASS"
-            export LDQ_REMOTE_KEY_ALIAS="$KEY_ALIAS"
-            export LDQ_REMOTE_KEY_PASSWORD="$KEY_PASS"
+            export BEYONDBRIDGE_REMOTE_KEYSTORE_PATH="$KEYSTORE_FILE"
+            export BEYONDBRIDGE_REMOTE_KEYSTORE_PASSWORD="$KEYSTORE_PASS"
+            export BEYONDBRIDGE_REMOTE_KEY_ALIAS="$KEY_ALIAS"
+            export BEYONDBRIDGE_REMOTE_KEY_PASSWORD="$KEY_PASS"
 
             pwsh -NoProfile -File tools/build.ps1 -Target android-arm64 -AndroidVariant release -RequireAndroidNdk -VersionOverride "$RELEASE_SEMVER"
-            APK_FILE="dist/beyond-bridge-${ARTIFACT_TAG}-android-arm64.apk"
+            APK_FILE="dist/beyondbridge-${ARTIFACT_TAG}-android-arm64.apk"
             test -f "$APK_FILE"
 
             APKSIGNER="$(ls -d "${ANDROID_HOME:-$ANDROID_SDK_ROOT}"/build-tools/*/apksigner 2>/dev/null | sort -V | tail -n 1 || true)"
@@ -557,9 +563,9 @@ jobs:
               "$APKSIGNER" verify --verbose "$APK_FILE"
             fi
           else
-            echo "::warning title=Android Release Signing Not Configured::Secrets LDQ_REMOTE_KEYSTORE_BASE64, LDQ_REMOTE_KEYSTORE_PASSWORD, LDQ_REMOTE_KEY_ALIAS, LDQ_REMOTE_KEY_PASSWORD are not all set; falling back to installable debug APK."
+            echo "::warning title=Android Release Signing Not Configured::Secrets BEYONDBRIDGE_REMOTE_KEYSTORE_BASE64, BEYONDBRIDGE_REMOTE_KEYSTORE_PASSWORD, BEYONDBRIDGE_REMOTE_KEY_ALIAS, BEYONDBRIDGE_REMOTE_KEY_PASSWORD are not all set; falling back to installable debug APK."
             pwsh -NoProfile -File tools/build.ps1 -Target android-arm64 -AndroidVariant debug -RequireAndroidNdk -VersionOverride "$RELEASE_SEMVER"
-            APK_FILE="dist/beyond-bridge-${ARTIFACT_TAG}-android-arm64-debug.apk"
+            APK_FILE="dist/beyondbridge-${ARTIFACT_TAG}-android-arm64-debug.apk"
             test -f "$APK_FILE"
           fi
           ls -lh dist/*.apk
@@ -568,13 +574,13 @@ jobs:
         if: always()
         shell: bash
         run: |
-          rm -f "${RUNNER_TEMP}/ldq-release.jks"
+          rm -f "${RUNNER_TEMP}/beyondbridge-release.jks"
 
       - name: Upload Android APK artifact
         uses: actions/upload-artifact@v4
         with:
           name: android-arm64-apk
-          path: dist/beyond-bridge-*-android-arm64*.apk
+          path: dist/beyondbridge-*-android-arm64*.apk
           if-no-files-found: error
 
   publish-release:
@@ -618,7 +624,7 @@ jobs:
       - name: Upload combined release bundle artifact
         uses: actions/upload-artifact@v4
         with:
-          name: ldq-remote-${{ needs.prepare.outputs.tag }}-release-bundle
+          name: beyondbridge-${{ needs.prepare.outputs.tag }}-release-bundle
           path: release-assets/*
           if-no-files-found: error
 

@@ -1,7 +1,7 @@
 name: Android computer keyboard verification
 on:
   push:
-    branches: ['codex/android-full-keyboard']
+    branches: ['main']
   workflow_dispatch:
 permissions:
   contents: read
@@ -50,8 +50,8 @@ jobs:
             $ANDROID_HOME/build-tools/36.0.0/apksigner sign --ks /tmp/keyboard-preview.jks --ks-pass pass:android --key-pass pass:android /tmp/keyboard-preview-test.apk
             adb install -r /tmp/keyboard-preview.apk
             adb install -r /tmp/keyboard-preview-test.apk
-            adb shell am instrument -w -e class com.ldq.rdp.ui.session.ComputerKeyboardPanelTest com.ldq.rdp.test/androidx.test.runner.AndroidJUnitRunner | tee /tmp/keyboard-test.txt
-            adb pull /sdcard/Android/data/com.ldq.rdp/files/keyboard-previews ./keyboard-previews || true
+            adb shell am instrument -w -e class com.beyondbridge.remote.ui.session.ComputerKeyboardPanelTest com.beyondbridge.remote.test/androidx.test.runner.AndroidJUnitRunner | tee /tmp/keyboard-test.txt
+            adb pull /sdcard/Android/data/com.beyondbridge.remote/files/keyboard-previews ./keyboard-previews || true
             grep -q 'OK (13 tests)' /tmp/keyboard-test.txt
       - uses: actions/upload-artifact@v4
         if: always()

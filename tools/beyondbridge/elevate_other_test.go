@@ -1,0 +1,77 @@
+//go:build !windows
+
+package main
+
+import (
+	"os"
+	"path/filepath"
+	"testing"
+)
+
+func TestDarwinElevationQuoting(t *testing.T) {
+	path := "/Users/demo user/Desktop/BB远控's.app/Contents/MacOS/beyondbridge-service"
+	quoted := shellQuotePOSIX(path)
+	wantShell := `'/Users/demo user/Desktop/BB远控'\''s.app/Contents/MacOS/beyondbridge-service'`
+	if quoted != wantShell {
+		t.Fatalf("shellQuotePOSIX = %q, want %q", quoted, wantShell)
+	}
+
+	as := appleScriptDoubleQuotedLiteral(`say "hi" \ path` + "\n" + `next`)
+	wantAS := `"say \"hi\" \\ path\nnext"`
+	if as != wantAS {
+		t.Fatalf("appleScriptDoubleQuotedLiteral = %q, want %q", as, wantAS)
+	}
+}
+
+func TestQueryDarwinBinaryFileMetaWithoutExec(t *testing.T) {
+	dir := t.TempDir()
+	marker := filepath.Join(dir, "executed.txt")
+	binPath := filepath.Join(dir, "beyondbridge-streamer")
+	script := "#!/bin/sh\necho executed > \"" + marker + "\"\necho v9.9.9\n"
+	if err := os.WriteFile(binPath, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	ver, modUnix, sum := queryDarwinBinaryFileMeta(binPath, false)
+	if ver != "" {
+		t.Fatalf("expected empty version when queryVersionCLI=false, got %q", ver)
+	}
+	if modUnix <= 0 || len(sum) != 64 {
+		t.Fatalf("expected valid modTime and sha256, got mod=%d sum=%q", modUnix, sum)
+	}
+	if _, err := os.Stat(marker); !os.IsNotExist(err) {
+		t.Fatalf("expected binary NOT to be executed when queryVersionCLI=false")
+	}
+
+	if tryRunDarwinSessionAgentCLI([]string{"beyondbridge", "-minimized"}) {
+		t.Fatalf("expected -minimized not to enter session-agent CLI")
+	}
+}
+
+func TestResolveDarwinBundleHelperPath(t *testing.T) {
+	appContents := filepath.Join(t.TempDir(), "BB远控.app", "Contents")
+	macOSDir := filepath.Join(appContents, "MacOS")
+	helpersDir := filepath.Join(appContents, "Helpers")
+	if err := os.MkdirAll(macOSDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(helpersDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	legacyStreamer := filepath.Join(macOSDir, "beyondbridge-streamer")
+	if err := os.WriteFile(legacyStreamer, []byte("legacy"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if got := resolveDarwinBundleHelperPath(macOSDir, "beyondbridge-streamer"); got != legacyStreamer {
+		t.Fatalf("fallback legacy streamer = %q, want %q", got, legacyStreamer)
+	}
+
+	helperStreamer := filepath.Join(helpersDir, "beyondbridge-streamer")
+	if err := os.WriteFile(helperStreamer, []byte("helper"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if got := resolveDarwinBundleHelperPath(macOSDir, "beyondbridge-streamer"); got != helperStreamer {
+		t.Fatalf("preferred Contents/Helpers streamer = %q, want %q", got, helperStreamer)
+	}
+}

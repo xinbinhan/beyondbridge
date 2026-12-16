@@ -11,7 +11,7 @@ plugins {
 val repoVersionFile = rootProject.file("VERSION")
 val repoVersionsJsonFile = rootProject.file("versions.json")
 val unifiedAppVersion = run {
-  val envVer = providers.environmentVariable("LDQ_BUILD_VERSION").orNull?.trim()?.removePrefix("v")
+  val envVer = providers.environmentVariable("BEYONDBRIDGE_BUILD_VERSION").orNull?.trim()?.removePrefix("v")
   if (!envVer.isNullOrEmpty()) {
     envVer
   } else {
@@ -33,7 +33,7 @@ val unifiedAppVersion = run {
   }
 }
 val computedVersionCode = run {
-  val envCode = providers.environmentVariable("LDQ_ANDROID_VERSION_CODE").orNull?.trim()?.toIntOrNull()
+  val envCode = providers.environmentVariable("BEYONDBRIDGE_ANDROID_VERSION_CODE").orNull?.trim()?.toIntOrNull()
   if (envCode != null && envCode > 0) {
     envCode
   } else {
@@ -56,11 +56,11 @@ fun signingProp(envKey: String, localKey: String): String? =
   providers.environmentVariable(envKey).orNull?.trim()?.takeIf { it.isNotEmpty() }
     ?: localProps.getProperty(localKey)?.trim()?.takeIf { it.isNotEmpty() }
 
-// Priority: environment variables (LDQ_REMOTE_KEYSTORE_*) > local.properties (release.*).
-val releaseStorePath = signingProp("LDQ_REMOTE_KEYSTORE_PATH", "release.storeFile")
-val releaseStorePass = signingProp("LDQ_REMOTE_KEYSTORE_PASSWORD", "release.storePassword")
-val releaseKeyAlias = signingProp("LDQ_REMOTE_KEY_ALIAS", "release.keyAlias")
-val releaseKeyPass = signingProp("LDQ_REMOTE_KEY_PASSWORD", "release.keyPassword") ?: releaseStorePass
+// Priority: environment variables (BEYONDBRIDGE_REMOTE_KEYSTORE_*) > local.properties (release.*).
+val releaseStorePath = signingProp("BEYONDBRIDGE_REMOTE_KEYSTORE_PATH", "release.storeFile")
+val releaseStorePass = signingProp("BEYONDBRIDGE_REMOTE_KEYSTORE_PASSWORD", "release.storePassword")
+val releaseKeyAlias = signingProp("BEYONDBRIDGE_REMOTE_KEY_ALIAS", "release.keyAlias")
+val releaseKeyPass = signingProp("BEYONDBRIDGE_REMOTE_KEY_PASSWORD", "release.keyPassword") ?: releaseStorePass
 val releaseStoreFile = releaseStorePath?.let { path ->
   file(path).takeIf { it.isFile } ?: rootProject.file(path).takeIf { it.isFile }
 }
@@ -73,15 +73,16 @@ val hasReleaseSigning = releaseStoreFile != null &&
   !releaseKeyPass.isNullOrEmpty()
 
 extensions.configure<BasePluginExtension> {
-  archivesName.set("beyond-bridge-v$unifiedAppVersion-android-arm64")
+  archivesName.set("beyondbridge-v$unifiedAppVersion-android-arm64")
 }
 
 android {
-  namespace = "com.ldq.rdp"
+  namespace = "com.beyondbridge.remote"
   compileSdk = 36
 
   defaultConfig {
-    applicationId = "com.ldq.rdp"
+    // Transitional build updates the old app so its sandbox/Keystore can export data.
+    applicationId = if (providers.environmentVariable("BEYONDBRIDGE_ANDROID_LEGACY_PACKAGE").orNull == "true") "com.ldq.rdp" else "com.beyondbridge.remote"
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     minSdk = 26
     targetSdk = 36
@@ -139,7 +140,7 @@ androidComponents {
     val suffix = if (variant.buildType == "release") "" else "-${variant.buildType}"
     variant.outputs.forEach { output ->
       if (output is VariantOutputImpl) {
-        output.outputFileName.set("ldq-remote-v$unifiedAppVersion-android-arm64$suffix.apk")
+        output.outputFileName.set("beyondbridge-v$unifiedAppVersion-android-arm64$suffix.apk")
       }
     }
   }

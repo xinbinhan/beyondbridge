@@ -1,0 +1,725 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"encoding/base64"
+	"encoding/json"
+	"image"
+	"image/jpeg"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"time"
+
+	tunnel "com.beyondbridge/beyondbridge-tunnel"
+	"github.com/wailsapp/wails/v2/pkg/runtime"
+)
+
+const (
+	wallpaperThumbnailDirName = "thumbnails"
+	wallpaperFetchCooldown    = 90 * time.Second
+)
+
+// RemoteHostLiveStatus describes the latest observed online state and latency of a saved remote host.
+type RemoteHostLiveStatus struct {
+	ProfileID         string                        `json:"profileId"`
+	Online            bool                          `json:"online"`
+	Probed            bool                          `json:"probed"`
+	Checking          bool                          `json:"checking"`
+	LatencyMs         int64                         `json:"latencyMs,omitempty"`
+	ProbeRoute        string                        `json:"probeRoute,omitempty"`
+	DirectAddr        string                        `json:"directAddr,omitempty"`
+	HostLastSeenMs    int64                         `json:"hostLastSeenMs,omitempty"`
+	WallpaperHash     string                        `json:"wallpaperHash,omitempty"`
+	HostOS            string                        `json:"hostOs,omitempty"`
+	ProbedAtMs        int64                         `json:"probedAtMs,omitempty"`
+	ActiveControllers []tunnel.RemoteControllerInfo `json:"activeControllers,omitempty"`
+	Error             string                        `json:"error,omitempty"`
+}
+
+type wallpaperCacheEntry struct {
+	path        string
+	modTimeNano int64
+	size        int64
+	dataURL     string
+}
+
+var wallpaperFetchSem = make(chan struct{}, 2)
+
+func firstNonEmptyStr(vals ...string) string {
+	for _, v := range vals {
+		if strings.TrimSpace(v) != "" {
+			return strings.TrimSpace(v)
+		}
+	}
+	return ""
+}
+
+func sanitizeThumbnailFileKey(profileID string) string {
+	var b strings.Builder
+	for _, r := range strings.TrimSpace(profileID) {
+		switch {
+		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9', r == '-', r == '_':
+			b.WriteRune(r)
+		}
+	}
+	if b.Len() == 0 {
+		return "default"
+	}
+	return b.String()
+}
+
+func wallpaperThumbnailFilePath(stateDir, profileID string) string {
+	return filepath.Join(stateDir, wallpaperThumbnailDirName, sanitizeThumbnailFileKey(profileID)+".jpg")
+}
+
+func (a *App) saveHostWallpaperBytes(stateDir, profileID, hash string, jpegBytes []byte) bool {
+	if strings.TrimSpace(profileID) == "" || len(jpegBytes) == 0 {
+		return false
+	}
+	p := wallpaperThumbnailFilePath(stateDir, profileID)
+	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+		return false
+	}
+	tmp := p + ".tmp"
+	if err := os.WriteFile(tmp, jpegBytes, 0o600); err != nil {
+		return false
+	}
+	if err := os.Rename(tmp, p); err != nil {
+		_ = os.Remove(tmp)
+		return false
+	}
+
+	st, statErr := os.Stat(p)
+	dataURL := "data:image/jpeg;base64," + base64.StdEncoding.EncodeToString(jpegBytes)
+
+	a.hostStateMu.Lock()
+	if a.wallpaperCache == nil {
+		a.wallpaperCache = make(map[string]wallpaperCacheEntry)
+	}
+	entry := wallpaperCacheEntry{
+		path:    p,
+		size:    int64(len(jpegBytes)),
+		dataURL: dataURL,
+	}
+	if statErr == nil {
+		entry.modTimeNano = st.ModTime().UnixNano()
+		entry.size = st.Size()
+	}
+	a.wallpaperCache[profileID] = entry
+	if hash != "" {
+		if stMap := a.hostStatuses; stMap != nil {
+			if cur, ok := stMap[profileID]; ok {
+				cur.WallpaperHash = hash
+				stMap[profileID] = cur
+			}
+		}
+	}
+	a.hostStateMu.Unlock()
+
+	if hash != "" {
+		a.updateProfileWallpaperHash(filepath.Join(stateDir, clientProfilesFileName), profileID, hash)
+	}
+	return true
+}
+
+func (a *App) savePairedWallpaperFromBase64(stateDir, profileID, hash, b64 string) {
+	cleanB64 := strings.TrimSpace(b64)
+	if cleanB64 == "" || strings.TrimSpace(profileID) == "" {
+		return
+	}
+	raw, err := base64.StdEncoding.DecodeString(cleanB64)
+	if err != nil || len(raw) == 0 {
+		return
+	}
+	a.saveHostWallpaperBytes(stateDir, profileID, strings.TrimSpace(hash), raw)
+}
+
+func normalizeFingerprintHexDesktop(fp string) string {
+	return strings.ToLower(tunnel.NormalizeFingerprint(fp))
+}
+
+func isControllerSelfDesktop(ctrl tunnel.RemoteControllerInfo, localFingerprint string) bool {
+	a := normalizeFingerprintHexDesktop(ctrl.ClientFP)
+	b := normalizeFingerprintHexDesktop(localFingerprint)
+	if len(a) < 8 || len(b) < 8 {
+		return false
+	}
+	return strings.HasPrefix(b, a) || strings.HasPrefix(a, b)
+}
+
+func filterCachedExternalControllersDesktop(controllers []tunnel.RemoteControllerInfo, localFingerprint string) []tunnel.RemoteControllerInfo {
+	if len(controllers) == 0 || len(normalizeFingerprintHexDesktop(localFingerprint)) < 8 {
+		return nil
+	}
+	var out []tunnel.RemoteControllerInfo
+	for _, c := range controllers {
+		if !isControllerSelfDesktop(c, localFingerprint) {
+			out = append(out, c)
+		}
+	}
+	return out
+}
+
+func visibleControllersForDesktopHost(controllers []tunnel.RemoteControllerInfo, localFingerprint string, hasActiveSessionForHost bool) []tunnel.RemoteControllerInfo {
+	if len(controllers) == 0 {
+		return nil
+	}
+	if hasActiveSessionForHost || len(normalizeFingerprintHexDesktop(localFingerprint)) < 8 {
+		return append([]tunnel.RemoteControllerInfo(nil), controllers...)
+	}
+	var out []tunnel.RemoteControllerInfo
+	for _, c := range controllers {
+		if !isControllerSelfDesktop(c, localFingerprint) {
+			out = append(out, c)
+		}
+	}
+	return out
+}
+
+func (a *App) deleteHostWallpaperThumbnail(stateDir, profileID string) {
+	p := wallpaperThumbnailFilePath(stateDir, profileID)
+	_ = os.Remove(p)
+	_ = os.Remove(wallpaperThumbnailFilePath(stateDir, profileID+"-session"))
+	localFP, _ := a.loadClientIdentityCached(stateDir)
+	var persistCopy map[string]RemoteHostLiveStatus
+	a.hostStateMu.Lock()
+	a.ensureHostStatusesLoadedLocked(stateDir, localFP)
+	delete(a.wallpaperCache, profileID)
+	delete(a.wallpaperCache, profileID+"-session")
+	delete(a.hostStatuses, profileID)
+	delete(a.wallpaperAttemptAt, profileID)
+	delete(a.wallpaperAttemptHash, profileID)
+	persistCopy = cloneHostStatusesMap(a.hostStatuses)
+	a.hostStateMu.Unlock()
+	_ = saveHostStatusesCacheAtomic(hostStatusesCacheFilePath(stateDir), persistCopy, localFP)
+}
+
+func hostStatusesCacheFilePath(stateDir string) string {
+	return filepath.Join(stateDir, "host_statuses_cache.json")
+}
+
+func cloneHostStatusesMap(src map[string]RemoteHostLiveStatus) map[string]RemoteHostLiveStatus {
+	out := make(map[string]RemoteHostLiveStatus, len(src))
+	for k, v := range src {
+		out[k] = v
+	}
+	return out
+}
+
+func loadHostStatusesCacheFromPath(path, localFingerprint string) map[string]RemoteHostLiveStatus {
+	raw, err := os.ReadFile(path)
+	if err != nil || len(strings.TrimSpace(string(raw))) == 0 {
+		return nil
+	}
+	var items map[string]RemoteHostLiveStatus
+	if err := json.Unmarshal(raw, &items); err != nil || len(items) == 0 {
+		return nil
+	}
+	out := make(map[string]RemoteHostLiveStatus, len(items))
+	for k, st := range items {
+		id := strings.TrimSpace(st.ProfileID)
+		if id == "" {
+			id = strings.TrimSpace(k)
+		}
+		if id == "" || !st.Probed {
+			continue
+		}
+		st.ProfileID = id
+		st.Checking = false
+		if st.Online {
+			st.ActiveControllers = filterCachedExternalControllersDesktop(st.ActiveControllers, localFingerprint)
+		} else {
+			st.ActiveControllers = nil
+		}
+		out[id] = st
+	}
+	return out
+}
+
+func saveHostStatusesCacheAtomic(path string, statuses map[string]RemoteHostLiveStatus, localFingerprint string) error {
+	if strings.TrimSpace(path) == "" {
+		return nil
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return err
+	}
+	filtered := make(map[string]RemoteHostLiveStatus, len(statuses))
+	for k, st := range statuses {
+		if k != "" && st.Probed {
+			st.ProfileID = k
+			st.Checking = false
+			if st.Online {
+				st.ActiveControllers = filterCachedExternalControllersDesktop(st.ActiveControllers, localFingerprint)
+			} else {
+				st.ActiveControllers = nil
+			}
+			filtered[k] = st
+		}
+	}
+	data, err := json.Marshal(filtered)
+	if err != nil {
+		return err
+	}
+	tmp := path + ".tmp"
+	if err := os.WriteFile(tmp, data, 0o600); err != nil {
+		return err
+	}
+	if err := os.Rename(tmp, path); err != nil {
+		_ = os.Remove(path)
+		if err2 := os.Rename(tmp, path); err2 != nil {
+			_ = os.Remove(tmp)
+			return os.WriteFile(path, data, 0o600)
+		}
+	}
+	return nil
+}
+
+func (a *App) ensureHostStatusesLoadedLocked(stateDir, localFingerprint string) {
+	if a.hostStatusesLoaded {
+		return
+	}
+	a.hostStatusesLoaded = true
+	if strings.TrimSpace(stateDir) == "" {
+		return
+	}
+	if cached := loadHostStatusesCacheFromPath(hostStatusesCacheFilePath(stateDir), localFingerprint); len(cached) > 0 {
+		if a.hostStatuses == nil {
+			a.hostStatuses = cached
+		} else {
+			for k, v := range cached {
+				if _, exists := a.hostStatuses[k]; !exists {
+					a.hostStatuses[k] = v
+				}
+			}
+		}
+	}
+}
+
+func (a *App) updateProfileHostOS(profilesPath, profileID, hostOS string) {
+	normOS := tunnel.NormalizeHostOS(hostOS)
+	if normOS == "" || strings.TrimSpace(profileID) == "" {
+		return
+	}
+	a.clientMu.Lock()
+	defer a.clientMu.Unlock()
+	profiles, err := loadRemoteProfilesFromPath(profilesPath)
+	if err != nil {
+		return
+	}
+	for i := range profiles {
+		if profiles[i].ID == profileID {
+			if profiles[i].HostOS == normOS {
+				return
+			}
+			profiles[i].HostOS = normOS
+			profiles[i] = normalizeRemoteProfile(profiles[i])
+			_ = saveRemoteProfilesAtomic(profilesPath, profiles)
+			if a.activeClient != nil && a.activeClient.profile.ID == profileID {
+				a.activeClient.profile.HostOS = profiles[i].HostOS
+			}
+			return
+		}
+	}
+}
+
+func (a *App) updateProfileWallpaperHash(profilesPath, profileID, hash string) {
+	hash = strings.TrimSpace(hash)
+	if hash == "" || strings.TrimSpace(profileID) == "" {
+		return
+	}
+	a.clientMu.Lock()
+	defer a.clientMu.Unlock()
+	profiles, err := loadRemoteProfilesFromPath(profilesPath)
+	if err != nil {
+		return
+	}
+	for i := range profiles {
+		if profiles[i].ID == profileID {
+			if profiles[i].WallpaperHash == hash {
+				return
+			}
+			profiles[i].WallpaperHash = hash
+			_ = saveRemoteProfilesAtomic(profilesPath, profiles)
+			if a.activeClient != nil && a.activeClient.profile.ID == profileID {
+				a.activeClient.profile.WallpaperHash = hash
+			}
+			return
+		}
+	}
+}
+
+func (a *App) loadHostWallpapersLocked(stateDir string, profiles []RemoteHostProfile) map[string]string {
+	out := make(map[string]string, len(profiles))
+	for _, p := range profiles {
+		filePath := wallpaperThumbnailFilePath(stateDir, p.ID)
+		previewPath := wallpaperThumbnailFilePath(stateDir, p.ID+"-session")
+		if st, err := os.Stat(previewPath); err == nil && !st.IsDir() && st.Size() > 0 {
+			filePath = previewPath
+		}
+		st, err := os.Stat(filePath)
+		if err != nil || st.IsDir() || st.Size() <= 0 {
+			continue
+		}
+
+		a.hostStateMu.Lock()
+		cached, ok := a.wallpaperCache[p.ID]
+		a.hostStateMu.Unlock()
+		if ok && cached.path == filePath && cached.modTimeNano == st.ModTime().UnixNano() && cached.size == st.Size() && cached.dataURL != "" {
+			out[p.ID] = cached.dataURL
+			continue
+		}
+
+		raw, rErr := os.ReadFile(filePath)
+		if rErr != nil || len(raw) == 0 {
+			continue
+		}
+		dataURL := "data:image/jpeg;base64," + base64.StdEncoding.EncodeToString(raw)
+		out[p.ID] = dataURL
+
+		a.hostStateMu.Lock()
+		if a.wallpaperCache == nil {
+			a.wallpaperCache = make(map[string]wallpaperCacheEntry)
+		}
+		a.wallpaperCache[p.ID] = wallpaperCacheEntry{
+			path:        filePath,
+			modTimeNano: st.ModTime().UnixNano(),
+			size:        st.Size(),
+			dataURL:     dataURL,
+		}
+		a.hostStateMu.Unlock()
+	}
+	return out
+}
+
+// The authenticated viewer sends a fixed-size BGRA image of its RDP surface.
+// Store it separately so later wallpaper probes cannot replace the session preview.
+func (a *App) saveSessionThumbnail(stateDir, profileID, pixels string) bool {
+	const width, height = 256, 144
+	const pixelBytes = width * height * 4
+	if profileID == "" || len(pixels) != base64.StdEncoding.EncodedLen(pixelBytes) {
+		return false
+	}
+	raw, err := base64.StdEncoding.DecodeString(pixels)
+	if err != nil || len(raw) != pixelBytes {
+		return false
+	}
+	img := image.NewRGBA(image.Rect(0, 0, width, height))
+	for i := 0; i < len(raw); i += 4 {
+		img.Pix[i], img.Pix[i+1], img.Pix[i+2], img.Pix[i+3] = raw[i+2], raw[i+1], raw[i], 255
+	}
+	var encoded bytes.Buffer
+	if jpeg.Encode(&encoded, img, &jpeg.Options{Quality: 80}) != nil {
+		return false
+	}
+	return a.saveHostWallpaperBytes(stateDir, profileID+"-session", "", encoded.Bytes())
+}
+
+func (a *App) snapshotHostStatuses(profiles []RemoteHostProfile, activeSession RemoteClientSessionView, localFingerprint string) map[string]RemoteHostLiveStatus {
+	out := make(map[string]RemoteHostLiveStatus, len(profiles))
+	stateDir := a.resolveClientStateDir()
+	a.hostStateMu.Lock()
+	defer a.hostStateMu.Unlock()
+	a.ensureHostStatusesLoadedLocked(stateDir, localFingerprint)
+	for _, p := range profiles {
+		if st, ok := a.hostStatuses[p.ID]; ok {
+			isActive := activeSession.Active && activeSession.ProfileID == p.ID
+			if st.Online {
+				st.ActiveControllers = visibleControllersForDesktopHost(st.ActiveControllers, localFingerprint, isActive)
+			} else {
+				st.ActiveControllers = nil
+			}
+			out[p.ID] = st
+		}
+	}
+	if activeSession.Active && activeSession.ProfileID != "" {
+		st := out[activeSession.ProfileID]
+		st.ProfileID = activeSession.ProfileID
+		st.Online = true
+		st.Probed = true
+		st.Checking = false
+		if activeSession.RttMs > 0 {
+			st.LatencyMs = int64(activeSession.RttMs + 0.5)
+		}
+		if st.ProbedAtMs == 0 {
+			st.ProbedAtMs = time.Now().UnixMilli()
+		}
+		out[activeSession.ProfileID] = st
+	}
+	return out
+}
+
+type wallpaperSyncTask struct {
+	profile   RemoteHostProfile
+	knownHash string
+}
+
+// ProbeRemoteHosts checks live reachability of all saved remote host profiles via lightweight
+// read-only relay status queries or direct TCP 3389 probes, and triggers background wallpaper
+// thumbnail synchronization whenever an online paired host lacks a cached image or updated its wallpaper.
+func (a *App) ProbeRemoteHosts() (RemoteClientSnapshot, error) {
+	return a.probeRemoteHostsInternal("", false)
+}
+
+// ProbeRemoteHost immediately probes a single saved host profile (bypassing global debounce)
+// so opening a device card refreshes live online state, latency, and active controllers right away.
+func (a *App) ProbeRemoteHost(profileID string) (RemoteClientSnapshot, error) {
+	cleanID := strings.TrimSpace(profileID)
+	if cleanID == "" {
+		return a.GetRemoteClientSnapshot()
+	}
+	return a.probeRemoteHostsInternal(cleanID, true)
+}
+
+func (a *App) probeRemoteHostsInternal(onlyProfileID string, bypassDebounce bool) (RemoteClientSnapshot, error) {
+	a.hostProbeMu.Lock()
+	defer a.hostProbeMu.Unlock()
+
+	stateDir := a.resolveClientStateDir()
+	profilesPath := filepath.Join(stateDir, clientProfilesFileName)
+
+	a.clientMu.Lock()
+	profiles, loadErr := loadRemoteProfilesFromPath(profilesPath)
+	sessionView := a.buildSessionViewLocked()
+	a.clientMu.Unlock()
+	if loadErr != nil {
+		return RemoteClientSnapshot{}, loadErr
+	}
+
+	if len(profiles) == 0 {
+		return a.GetRemoteClientSnapshot()
+	}
+
+	// Short debounce so rapid tab switches don't flood probes, while allowing single-card or manual clicks.
+	if !bypassDebounce && !a.hostProbeAt.IsZero() && time.Since(a.hostProbeAt) < 400*time.Millisecond {
+		return a.GetRemoteClientSnapshot()
+	}
+
+	targetProfiles := profiles
+	if onlyProfileID != "" {
+		targetProfiles = nil
+		for _, p := range profiles {
+			if p.ID == onlyProfileID {
+				targetProfiles = []RemoteHostProfile{p}
+				break
+			}
+		}
+		if len(targetProfiles) == 0 {
+			return a.GetRemoteClientSnapshot()
+		}
+	}
+
+	targets := make([]tunnel.HostProbeTarget, 0, len(targetProfiles))
+	profileByID := make(map[string]RemoteHostProfile, len(profiles))
+	for _, p := range profiles {
+		profileByID[p.ID] = p
+	}
+	for _, p := range targetProfiles {
+		targets = append(targets, tunnel.HostProbeTarget{
+			ProfileID:       p.ID,
+			TransportMode:   p.TransportMode,
+			Host:            p.Host,
+			Port:            p.Port,
+			ServerAddr:      tunnel.MergeJNIServerAddr(p.TunnelServer, p.TunnelPort),
+			RelayServers:    append([]tunnel.RelayServerEntry(nil), p.RelayServers...),
+			Room:            p.TunnelRoom,
+			Token:           p.TunnelToken,
+			ServerToken:     p.TunnelServerToken,
+			PeerFingerprint: p.PeerCertFingerprint,
+			IdentityDir:     stateDir,
+		})
+	}
+
+	probeFn := a.hostProbeFn
+	if probeFn == nil {
+		probeFn = tunnel.ProbeRemoteHosts
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 1800*time.Millisecond)
+	probeResults := probeFn(ctx, targets)
+	cancel()
+
+	now := time.Now()
+	nowMs := now.UnixMilli()
+	var needWallpaper []wallpaperSyncTask
+	localFP, _ := a.loadClientIdentityCached(stateDir)
+	var hostOSUpdates []struct {
+		id     string
+		hostOS string
+	}
+
+	a.hostStateMu.Lock()
+	a.ensureHostStatusesLoadedLocked(stateDir, localFP)
+	if a.hostStatuses == nil {
+		a.hostStatuses = make(map[string]RemoteHostLiveStatus, len(profiles))
+	}
+	for id := range a.hostStatuses {
+		if _, ok := profileByID[id]; !ok {
+			delete(a.hostStatuses, id)
+		}
+	}
+	if a.wallpaperAttemptAt == nil {
+		a.wallpaperAttemptAt = make(map[string]time.Time)
+	}
+	if a.wallpaperAttemptHash == nil {
+		a.wallpaperAttemptHash = make(map[string]string)
+	}
+	for _, r := range probeResults {
+		isActive := sessionView.Active && sessionView.ProfileID == r.ProfileID
+		online := r.Online || isActive
+		var activeCtrls []tunnel.RemoteControllerInfo
+		if online && len(r.ActiveControllers) > 0 {
+			activeCtrls = visibleControllersForDesktopHost(r.ActiveControllers, localFP, isActive)
+		}
+		st := RemoteHostLiveStatus{
+			ProfileID:         r.ProfileID,
+			Online:            online,
+			Probed:            true,
+			Checking:          false,
+			LatencyMs:         r.LatencyMs,
+			ProbeRoute:        r.ProbeRoute,
+			DirectAddr:        r.DirectAddr,
+			HostLastSeenMs:    r.HostLastSeenMs,
+			WallpaperHash:     r.WallpaperHash,
+			HostOS:            tunnel.NormalizeHostOS(r.HostOS),
+			ProbedAtMs:        nowMs,
+			ActiveControllers: activeCtrls,
+			Error:             r.Error,
+		}
+		if st.LatencyMs <= 0 && isActive && sessionView.RttMs > 0 {
+			st.LatencyMs = int64(sessionView.RttMs + 0.5)
+		}
+		a.hostStatuses[r.ProfileID] = st
+
+		p, ok := profileByID[r.ProfileID]
+		if ok && st.HostOS != "" && p.HostOS != st.HostOS {
+			hostOSUpdates = append(hostOSUpdates, struct {
+				id     string
+				hostOS string
+			}{id: p.ID, hostOS: st.HostOS})
+			p.HostOS = st.HostOS
+		}
+		if !ok || !online || isActive {
+			continue
+		}
+		if (p.TunnelServer == "" && len(p.RelayServers) == 0) || p.TunnelToken == "" {
+			continue
+		}
+		thumbPath := wallpaperThumbnailFilePath(stateDir, p.ID)
+		fi, statErr := os.Stat(thumbPath)
+		hasCachedFile := statErr == nil && fi.Size() > 0
+		hashMismatch := r.WallpaperHash != "" && r.WallpaperHash != p.WallpaperHash
+		if !hasCachedFile || hashMismatch {
+			lastTry, seenTry := a.wallpaperAttemptAt[p.ID]
+			hashChangedSinceTry := r.WallpaperHash != "" && r.WallpaperHash != a.wallpaperAttemptHash[p.ID]
+			if !seenTry || hashChangedSinceTry || now.Sub(lastTry) >= wallpaperFetchCooldown {
+				a.wallpaperAttemptAt[p.ID] = now
+				a.wallpaperAttemptHash[p.ID] = r.WallpaperHash
+				knownHash := p.WallpaperHash
+				if !hasCachedFile {
+					knownHash = ""
+				}
+				needWallpaper = append(needWallpaper, wallpaperSyncTask{
+					profile:   p,
+					knownHash: knownHash,
+				})
+			}
+		}
+	}
+	if onlyProfileID == "" {
+		a.hostProbeAt = now
+	}
+	persistStatuses := cloneHostStatusesMap(a.hostStatuses)
+	a.hostStateMu.Unlock()
+
+	_ = saveHostStatusesCacheAtomic(hostStatusesCacheFilePath(stateDir), persistStatuses, localFP)
+
+	for _, upd := range hostOSUpdates {
+		a.updateProfileHostOS(profilesPath, upd.id, upd.hostOS)
+	}
+
+	if len(needWallpaper) > 0 {
+		go a.syncWallpapersAsync(stateDir, needWallpaper)
+	}
+
+	return a.GetRemoteClientSnapshot()
+}
+
+func (a *App) syncWallpapersAsync(stateDir string, list []wallpaperSyncTask) {
+	fetchFn := a.wallpaperFetchFn
+	if fetchFn == nil {
+		fetchFn = tunnel.FetchRemoteWallpaper
+	}
+	var wg sync.WaitGroup
+	anyUpdated := false
+	var updMu sync.Mutex
+
+	for _, item := range list {
+		task := item
+		p := task.profile
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			wallpaperFetchSem <- struct{}{}
+			defer func() { <-wallpaperFetchSem }()
+
+			ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+			defer cancel()
+			cfg := buildClientTunnelConfig(p, stateDir, "", "", "127.0.0.1:0")
+			cfg.PunchTimeout = 1100 * time.Millisecond
+			snap, unchanged, err := fetchFn(ctx, cfg, task.knownHash)
+			if err != nil {
+				// Allow quicker retry after transient failure instead of waiting full 90s cooldown.
+				a.hostStateMu.Lock()
+				delete(a.wallpaperAttemptHash, p.ID)
+				a.wallpaperAttemptAt[p.ID] = time.Now().Add(-70 * time.Second)
+				a.hostStateMu.Unlock()
+				return
+			}
+			if unchanged && snap.Hash != "" {
+				a.updateProfileWallpaperHash(filepath.Join(stateDir, clientProfilesFileName), p.ID, snap.Hash)
+				return
+			}
+			if len(snap.JPEG) > 0 && a.saveHostWallpaperBytes(stateDir, p.ID, snap.Hash, snap.JPEG) {
+				updMu.Lock()
+				anyUpdated = true
+				updMu.Unlock()
+			}
+		}()
+	}
+	wg.Wait()
+
+	if anyUpdated && a.ctx != nil {
+		if snap, err := a.GetRemoteClientSnapshot(); err == nil {
+			runtime.EventsEmit(a.ctx, "beyondbridge:remote-hosts-updated", snap)
+		}
+	}
+}
+
+func (a *App) syncSessionWallpaperAsync(stateDir string, profile RemoteHostProfile, sess *tunnel.ClientSession) {
+	if sess == nil || profile.TransportMode == TransportDirectTCP {
+		return
+	}
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 4500*time.Millisecond)
+		defer cancel()
+		snap, unchanged, err := sess.FetchWallpaper(ctx, profile.WallpaperHash)
+		if err != nil {
+			return
+		}
+		if unchanged {
+			if snap.Hash != "" && snap.Hash != profile.WallpaperHash {
+				a.updateProfileWallpaperHash(filepath.Join(stateDir, clientProfilesFileName), profile.ID, snap.Hash)
+			}
+			return
+		}
+		if len(snap.JPEG) > 0 && a.saveHostWallpaperBytes(stateDir, profile.ID, snap.Hash, snap.JPEG) {
+			if a.ctx != nil {
+				if fullSnap, sErr := a.GetRemoteClientSnapshot(); sErr == nil {
+					runtime.EventsEmit(a.ctx, "beyondbridge:remote-hosts-updated", fullSnap)
+				}
+			}
+		}
+	}()
+}

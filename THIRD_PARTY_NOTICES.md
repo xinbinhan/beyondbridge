@@ -16,7 +16,7 @@
 | **OpenH264** (`libopenh264.so`) | — | BSD-2-Clause | 视频编码/解码支持库（随 Android 原生库携带） |
 | **Opus** (`libopus.so`) | — | BSD-3-Clause | 音频编解码支持库（随 Android 原生库携带） |
 | **libwebp / libpng / libjpeg-turbo / cJSON / uriparser / libc++_shared** | — | BSD / MIT / Zlib 等各自原协议 | FreeRDP Android 原生依赖库 |
-| **parsec-vdd.h** ([third_party/parsec-vdd.h](./tools/ldq-remote-streamer/third_party/parsec-vdd.h)) | — | BSD-2-Clause | Windows 虚拟显示器驱动通信头文件（Copyright © 2023 Nguyen Duy） |
+| **parsec-vdd.h** ([third_party/parsec-vdd.h](./tools/beyondbridge-streamer/third_party/parsec-vdd.h)) | — | BSD-2-Clause | Windows 虚拟显示器驱动通信头文件（Copyright © 2023 Nguyen Duy） |
 | **Wails** (`github.com/wailsapp/wails/v2`) | `v2.17.1` | MIT | Windows 桌面控制台框架 |
 | **quic-go** (`github.com/quic-go/quic-go`) | `v0.65.0` | MIT | P2P / 中继 QUIC 传输与加密隧道底层 |
 | **go-qrcode** (`github.com/skip2/go-qrcode`) | — | MIT | 桌面端配对二维码生成 |
@@ -31,13 +31,13 @@
 
 1. **Parsec Virtual Display Driver**（`driver/mm.dll`, `driver/mm.inf`, `driver/mm.cat`，版本 `0.45.0.0`）
    - 版权归属：`Parsec Cloud, Inc.`
-   - 获取方式：因许可性质为**专有闭源软件**，已从本项目公共 Git 源码仓库移除。使用 `tools/build.ps1` 构建 `windows-amd64` 安装包时，脚本会自动从 Parsec 官方下载地址（`https://builds.parsec.app/vdd/parsec-vdd-0.45.0.0.exe`）联网获取并执行严格 SHA-256 校验（亦支持通过 `-VddDir` / `LDQ_VDD_DIR` 指定离线目录）。
+   - 获取方式：因许可性质为**专有闭源软件**，已从本项目公共 Git 源码仓库移除。使用 `tools/build.ps1` 构建 `windows-amd64` 安装包时，脚本会自动从 Parsec 官方下载地址（`https://builds.parsec.app/vdd/parsec-vdd-0.45.0.0.exe`）联网获取并执行严格 SHA-256 校验（亦支持通过 `-VddDir` / `BEYONDBRIDGE_VDD_DIR` 指定离线目录）。
    - 说明：**该驱动二进制不受本项目 GPLv3 协议授权**。若公开或商业再分发已包含该驱动的 `windows-amd64` 成品安装包，请注意遵守 Parsec 官方使用与分发条款；仓库源码作者不拥有且不授予该闭源二进制的额外再分发许可。
 2. **nefcon**（`nefconw.exe`，版本 `1.10.0.0`）
    - 版权归属：`Copyright (C) 2022-2023 Nefarius Software Solutions e.U.`
    - 获取方式：随 Parsec 官方安装包一并在构建 `windows-amd64` 时在线提取并做 SHA-256 校验，未直接检入公共 Git 仓库。
    - 许可协议：MIT License（上游项目 `nefarius/nefcon`）。
-3. **MttVDD**（`tools/ldq-remote-service/assets/vdd-arm64/MttVDD.dll`, `MttVDD.inf`, `mttvdd.cat`, `vdd_settings.xml`，驱动日期版本 `10/16/2024,23.36.44.587`）
+3. **MttVDD**（`tools/beyondbridge-service/assets/vdd-arm64/MttVDD.dll`, `MttVDD.inf`, `mttvdd.cat`, `vdd_settings.xml`，驱动日期版本 `10/16/2024,23.36.44.587`）
    - 来源：MikeTheTech / 社区开源 Virtual Display Driver（Windows ARM64 适配版）
    - 说明：遵循其上游开源许可协议（不含微软 WHQL 徽标签名）。
 
