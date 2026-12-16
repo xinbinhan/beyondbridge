@@ -16,6 +16,7 @@ import (
 	"math/big"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strings"
 	"sync"
@@ -81,7 +82,9 @@ func migrateLegacyStateDir(legacyDir, targetDir string) {
 		}
 		dstPath := filepath.Join(targetDir, name)
 		if _, err := os.Stat(dstPath); err == nil {
-			_ = RestrictFileToServiceAdmins(dstPath)
+			if runtime.GOOS == "darwin" {
+				_ = RestrictFileToServiceAdmins(dstPath)
+			}
 			continue
 		}
 		srcPath := filepath.Join(legacyDir, name)
@@ -98,7 +101,7 @@ func migrateLegacyStateDir(legacyDir, targetDir string) {
 		if info, sErr := entry.Info(); sErr == nil && info.Mode().Perm() != 0 {
 			perm = info.Mode().Perm()
 		}
-		if err := os.WriteFile(dstPath, data, perm); err == nil {
+		if err := os.WriteFile(dstPath, data, perm); err == nil && runtime.GOOS == "darwin" {
 			_ = RestrictFileToServiceAdmins(dstPath)
 		}
 	}
