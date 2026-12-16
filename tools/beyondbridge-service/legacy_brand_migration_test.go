@@ -69,3 +69,31 @@ func TestBrandMigrationPreservesCertificateFingerprint(t *testing.T) {
 		t.Fatal("paired certificate changed")
 	}
 }
+
+func TestLegacyLaunchdBackupPreservesCustomStateDirectory(t *testing.T) {
+	root := t.TempDir()
+	state := filepath.Join(root, "custom state")
+	if err := os.MkdirAll(state, 0700); err != nil {
+		t.Fatal(err)
+	}
+	cfg := ServiceConfig{StateDir: state, ServerAddr: "private.example:34880", Room: "original-room", Token: "original-room-secret"}
+	if err := SaveServiceConfigAtomic(ServiceConfigPath(state), cfg); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := RenderLaunchAgentPlist("com.ldq.remote.service", "/old application/ldq-remote-service", []string{"service", "run", "-server=private.example:34880", "-state-dir=" + state}, "/old/service.log")
+	if err != nil {
+		t.Fatal(err)
+	}
+	backup := filepath.Join(root, "LaunchDaemons-com.ldq.remote.service.plist")
+	if err := os.WriteFile(backup, raw, 0600); err != nil {
+		t.Fatal(err)
+	}
+	info, ok := legacyBrandInstalledInfoFromPlists([]string{filepath.Join(root, "missing.plist"), backup})
+	if !ok {
+		t.Fatal("old installer plist backup was ignored")
+	}
+	got := ResolveInstalledServiceConfig(info)
+	if got.StateDir != state || got.Room != cfg.Room || got.Token != cfg.Token {
+		t.Fatalf("custom state settings not recovered: state=%q room=%q", got.StateDir, got.Room)
+	}
+}

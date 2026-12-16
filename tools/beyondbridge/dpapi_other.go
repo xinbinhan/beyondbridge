@@ -18,8 +18,9 @@ import (
 )
 
 const (
-	localSecretPrefix = "aesgcm:v1:"
-	localSecretAAD    = "beyondbridge-profile-secret-v1"
+	localSecretPrefix    = "aesgcm:v1:"
+	localSecretAAD       = "beyondbridge-profile-secret-v1"
+	legacyLocalSecretAAD = "ldq-remote-profile-secret-v1"
 )
 
 var (
@@ -147,12 +148,19 @@ func unprotectProfileSecret(stored string) (plain string, wasPlaintext bool, err
 	}
 	nonce, ciphertext := raw[:ns], raw[ns:]
 	pt, openErr := gcm.Open(nil, nonce, ciphertext, []byte(localSecretAAD))
+	legacy := false
 	if openErr != nil {
-		return "", false, openErr
+		// The AAD is part of the encrypted format, not a display name. Existing
+		// credentials retain their old context until loaded and re-encrypted.
+		pt, openErr = gcm.Open(nil, nonce, ciphertext, []byte(legacyLocalSecretAAD))
+		if openErr != nil {
+			return "", false, openErr
+		}
+		legacy = true
 	}
 	res := string(pt)
 	clear(pt)
-	return res, false, nil
+	return res, legacy, nil
 }
 
 func isDesktopRemoteSession() bool {

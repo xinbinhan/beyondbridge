@@ -81,6 +81,7 @@ func migrateLegacyStateDir(legacyDir, targetDir string) {
 		}
 		dstPath := filepath.Join(targetDir, name)
 		if _, err := os.Stat(dstPath); err == nil {
+			_ = RestrictFileToServiceAdmins(dstPath)
 			continue
 		}
 		srcPath := filepath.Join(legacyDir, name)
@@ -97,7 +98,9 @@ func migrateLegacyStateDir(legacyDir, targetDir string) {
 		if info, sErr := entry.Info(); sErr == nil && info.Mode().Perm() != 0 {
 			perm = info.Mode().Perm()
 		}
-		_ = os.WriteFile(dstPath, data, perm)
+		if err := os.WriteFile(dstPath, data, perm); err == nil {
+			_ = RestrictFileToServiceAdmins(dstPath)
+		}
 	}
 }
 

@@ -221,6 +221,9 @@ if [[ ",${FORMATS}," == *",pkg,"* ]]; then
   COMP_PLIST="${PKG_STAGE}/components.plist"
   /usr/bin/pkgbuild --analyze --root "$PKG_ROOT" "$COMP_PLIST" >/dev/null
   /usr/libexec/PlistBuddy -c "Set :0:BundleIsRelocatable false" "$COMP_PLIST" >/dev/null 2>&1 || true
+  # The product deliberately changed its bundle identifier. Allow replacing the
+  # old bundle at the same path instead of Installer creating a .localized copy.
+  /usr/libexec/PlistBuddy -c "Set :0:BundleHasStrictIdentifier false" "$COMP_PLIST" || /usr/libexec/PlistBuddy -c "Add :0:BundleHasStrictIdentifier bool false" "$COMP_PLIST"
   /usr/libexec/PlistBuddy -c "Set :0:BundleOverwriteAction upgrade" "$COMP_PLIST" >/dev/null 2>&1 || true
 
   cat > "${PKG_SCRIPTS}/preinstall" << 'EOF'
@@ -287,7 +290,7 @@ for LABEL in com.ldq.remote.service com.ldq.remote.agent com.ldq.remote.loginage
       /bin/mkdir -p "$LEGACY_PLIST_BACKUP"
       /bin/chmod 700 "$LEGACY_PLIST_BACKUP"
       /bin/cp -p "$PLIST" "$LEGACY_PLIST_BACKUP/$(/usr/bin/basename "$(/usr/bin/dirname "$PLIST")")-$LABEL.plist"
-      /bin/rm -f "$PLIST"
+      # Keep the original launchd file until replacement is confirmed installed.
     fi
   done
 done
@@ -332,7 +335,8 @@ fi
 /usr/bin/pkill -KILL -x "beyondbridge-streamer" >/dev/null 2>&1 || true
 /usr/bin/pkill -KILL -x "beyondbridge-service" >/dev/null 2>&1 || true
 
-/bin/rm -rf "/Applications/BB远控.app"
+# Keep the existing bundle through payload installation. Removing an upgrade
+# target here can interfere with Installer's bundle replacement transaction.
 exit 0
 EOF
 
@@ -340,6 +344,21 @@ EOF
 #!/bin/bash
 set -u
 TARGET_APP="/Applications/BB远控.app"
+if [ ! -x "$TARGET_APP/Contents/MacOS/beyondbridge-service" ]; then
+  RELOCATED_APP="/Applications/BB远控.localized/BB远控.app"
+  if [ -x "$RELOCATED_APP/Contents/MacOS/beyondbridge-service" ] && [ "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$RELOCATED_APP/Contents/Info.plist" 2>/dev/null)" = "com.beyondbridge.remote.desktop" ]; then
+    TARGET_APP="$RELOCATED_APP"
+  fi
+fi
+/usr/bin/install -d -o root -g admin -m 751 "/Library/Logs/beyondbridge"
+INSTALL_LOG="/Library/Logs/beyondbridge/installer.log"
+/usr/bin/touch "$INSTALL_LOG"
+/usr/sbin/chown root:admin "$INSTALL_LOG"
+/bin/chmod 640 "$INSTALL_LOG"
+if [ ! -x "$TARGET_APP/Contents/MacOS/beyondbridge" ] || [ ! -x "$TARGET_APP/Contents/MacOS/beyondbridge-service" ]; then
+  echo "Beyond Bridge installation incomplete: expected desktop/service executable missing in $TARGET_APP" | /usr/bin/tee -a "$INSTALL_LOG" >&2
+  exit 1
+fi
 /usr/bin/xattr -dr com.apple.quarantine "$TARGET_APP" >/dev/null 2>&1 || true
 /bin/chmod +x "$TARGET_APP/Contents/MacOS/"* >/dev/null 2>&1 || true
 if [ -d "$TARGET_APP/Contents/Helpers" ]; then
@@ -384,10 +403,21 @@ if [ -n "$CONSOLE_UID" ] && [ -n "$RESTORE_STREAMER" ]; then
   fi
 fi
 
+# The first migration removes old launchd labels in preinstall. A retried or
+# interrupted installation must also recover from the persisted old config,
+# even when the transient preinstall state file is missing or says uninstalled.
+if [ -f "/Library/Application Support/ldq-remote/service_config.json" ] || [ -f "/Library/Application Support/beyondbridge/service_config.json" ]; then
+  WAS_INSTALLED=1
+fi
 if [ "$WAS_INSTALLED" = "1" ] && [ -x "$TARGET_APP/Contents/MacOS/beyondbridge-service" ]; then
   START_FLAG="false"
   [ "$WAS_RUNNING" = "1" ] && START_FLAG="true"
-  if /usr/bin/env -u TMPDIR "$TARGET_APP/Contents/MacOS/beyondbridge-service" service sync-installed -notify-updating=false -start="$START_FLAG" >/dev/null 2>&1; then
+  /usr/bin/install -d -o root -g admin -m 751 "/Library/Logs/beyondbridge"
+  INSTALL_LOG="/Library/Logs/beyondbridge/installer.log"
+  /usr/bin/touch "$INSTALL_LOG"
+  /usr/sbin/chown root:admin "$INSTALL_LOG"
+  /bin/chmod 640 "$INSTALL_LOG"
+  if /usr/bin/env -u TMPDIR "$TARGET_APP/Contents/MacOS/beyondbridge-service" service sync-installed -notify-updating=false -start="$START_FLAG" >>"$INSTALL_LOG" 2>&1; then
     # An updater from the old package resumes after installer exits. Forward its
     # service command to the new binary so it cannot recreate the old daemon.
     LEGACY_SERVICE="/Library/Application Support/ldq-remote/bin/ldq-remote-service"
@@ -397,15 +427,20 @@ if [ "$WAS_INSTALLED" = "1" ] && [ -x "$TARGET_APP/Contents/MacOS/beyondbridge-s
       if [ ! -f "$MIGRATION_BACKUP/ldq-remote-service" ]; then
         /bin/cp -p "$LEGACY_SERVICE" "$MIGRATION_BACKUP/ldq-remote-service"
       fi
-      /bin/cat > "$LEGACY_SERVICE" <<'FORWARD_EOF'
-#!/bin/sh
-exec "/Applications/BB远控.app/Contents/MacOS/beyondbridge-service" "$@"
-FORWARD_EOF
+      printf '#!/bin/sh\nexec "%s/Contents/MacOS/beyondbridge-service" "$@"\n' "$TARGET_APP" > "$LEGACY_SERVICE"
       /usr/sbin/chown root:wheel "$LEGACY_SERVICE"
       /bin/chmod 755 "$LEGACY_SERVICE"
     fi
+    for LABEL in com.ldq.remote.service com.ldq.remote.agent com.ldq.remote.loginagent com.ldq.remote.desktop; do
+      for PLIST in "/Library/LaunchDaemons/$LABEL.plist" "/Library/LaunchAgents/$LABEL.plist" "$CONSOLE_HOME/Library/LaunchAgents/$LABEL.plist"; do
+        if [ -f "$PLIST" ] && [ ! -L "$PLIST" ]; then /bin/rm -f "$PLIST"; fi
+      done
+    done
     # Only remove the old bundle after its service paths were migrated successfully.
     /bin/rm -rf "/Applications/LDQ远程.app"
+  else
+    echo "Beyond Bridge service migration failed; original configuration retained. See $INSTALL_LOG" >&2
+    exit 1
   fi
 fi
 
