@@ -1438,6 +1438,34 @@ run_install() {
   init_sys="$(detect_init_system)"
   distro="$(detect_distro)"
 
+  # Preserve old node settings; never source configuration as shell code.
+  LEGACY_NODE_SERVICE=""
+  if [ ! -e "$ENV_FILE" ] && [ "$CONFIG_DIR" = /etc/beyondbridge-relay ]; then
+    for legacy in ldq-remote-relay bb-relay; do
+      legacy_env="/etc/${legacy}/relay.env"
+      if [ -f "$legacy_env" ]; then
+        [ ! -L "/etc/${legacy}" ] && [ ! -L "$legacy_env" ] || die "拒绝迁移符号链接配置"
+        [ "$(stat -c %u "$legacy_env")" = 0 ] || die "旧配置必须由 root 拥有"
+        legacy_mode=$(stat -c %a "$legacy_env")
+        case "$legacy_mode" in 600|400) ;; *) die "旧配置必须仅允许 root 读写，请先 chmod 600 $legacy_env" ;; esac
+        mkdir -p "$CONFIG_DIR"
+        chmod 700 "$CONFIG_DIR"
+        if [ "$legacy" = bb-relay ]; then
+          sed 's/^BB_RELAY_TOKEN=/TOKEN=/' "$legacy_env" > "$ENV_FILE"
+        else
+          cp "$legacy_env" "$ENV_FILE"
+        fi
+        chmod 600 "$ENV_FILE"
+        LEGACY_NODE_SERVICE="$legacy"
+        break
+      fi
+    done
+  fi
+  if [ -z "$LEGACY_NODE_SERVICE" ] && [ "$CONFIG_DIR" = /etc/beyondbridge-relay ] && [ "$init_sys" = systemd ]; then
+    for legacy in ldq-remote-relay bb-relay; do
+      if systemctl is-active --quiet "$legacy.service"; then LEGACY_NODE_SERVICE="$legacy"; break; fi
+    done
+  fi
   load_existing_env
   if [ -z "$LISTEN_ADDR" ]; then
     LISTEN_ADDR=":${PORT}"
@@ -1460,7 +1488,7 @@ run_install() {
     fi
     if [ -z "$TOKEN" ]; then
       TOKEN="$(generate_random_token)"
-      log_info "已生成持久化服务端密钥: ${TOKEN}"
+      log_info "已生成持久化服务端密钥（不在日志显示）"
     fi
   fi
 
@@ -1482,6 +1510,16 @@ run_install() {
   fi
 
   ensure_service_user
+  if [ -n "$LEGACY_NODE_SERVICE" ]; then
+    [ "$init_sys" = systemd ] || die "旧节点使用非 systemd，请先备份并手工停用旧服务后迁移"
+    LEGACY_NODE_ACTIVE=0
+    LEGACY_NODE_ENABLED=0
+    systemctl is-active --quiet "$LEGACY_NODE_SERVICE.service" && LEGACY_NODE_ACTIVE=1 || true
+    systemctl is-enabled --quiet "$LEGACY_NODE_SERVICE.service" && LEGACY_NODE_ENABLED=1 || true
+    trap 'code=$?; if [ "$code" -ne 0 ]; then systemctl stop "$DEFAULT_SERVICE_NAME" >/dev/null 2>&1 || true; [ "$LEGACY_NODE_ENABLED" != 1 ] || systemctl enable "$LEGACY_NODE_SERVICE.service" >/dev/null 2>&1; [ "$LEGACY_NODE_ACTIVE" != 1 ] || systemctl start "$LEGACY_NODE_SERVICE.service"; fi' EXIT
+    systemctl stop "$LEGACY_NODE_SERVICE.service"
+    systemctl disable "$LEGACY_NODE_SERVICE.service" >/dev/null 2>&1 || true
+  fi
   stop_service_if_active "$init_sys"
   mv -f "${BIN_PATH}.new" "$BIN_PATH"
 
@@ -1490,6 +1528,7 @@ run_install() {
   configure_sysctl
   install_service_unit "$init_sys"
   configure_firewall
+  if [ -n "$LEGACY_NODE_SERVICE" ]; then trap - EXIT; fi
 
   installed_ver="$("$BIN_PATH" version 2>/dev/null || echo '未知')"
   printf '\n========================================================\n'

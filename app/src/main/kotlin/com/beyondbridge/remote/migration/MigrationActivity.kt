@@ -86,7 +86,7 @@ class MigrationActivity : ComponentActivity() {
             }) { Text(if (busy) "正在处理…" else "导出加密迁移文件") }
             OutlinedButton(enabled = !busy && password.length >= 12, onClick = { picker.launch(arrayOf("*/*")) }) { Text("导入迁移文件") }
             if (result.isNotBlank()) Text(result)
-            if (imported) Button(onClick = { finishAffinity() }) { Text("完成并关闭应用") }
+            if (imported) Button(onClick = { finishAffinity(); android.os.Process.killProcess(android.os.Process.myPid()) }) { Text("完成并关闭应用") }
             else TextButton(onClick = { finish() }, enabled = !busy) { Text("返回") }
           }
         }

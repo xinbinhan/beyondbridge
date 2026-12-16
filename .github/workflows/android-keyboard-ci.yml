@@ -53,6 +53,8 @@ jobs:
             adb shell am instrument -w -e class com.beyondbridge.remote.ui.session.ComputerKeyboardPanelTest com.beyondbridge.remote.test/androidx.test.runner.AndroidJUnitRunner | tee /tmp/keyboard-test.txt
             adb pull /sdcard/Android/data/com.beyondbridge.remote/files/keyboard-previews ./keyboard-previews || true
             grep -q 'OK (13 tests)' /tmp/keyboard-test.txt
+            adb shell am instrument -w -e class com.beyondbridge.remote.migration.MigrationRoundTripTest com.beyondbridge.remote.test/androidx.test.runner.AndroidJUnitRunner | tee /tmp/migration-test.txt
+            grep -q 'OK (1 test)' /tmp/migration-test.txt
       - uses: actions/upload-artifact@v4
         if: always()
         with:
