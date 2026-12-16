@@ -29,10 +29,10 @@
 
 | 平台 | 推荐版本 | 下载与版本说明 |
 | --- | --- | --- |
-| Android 手机 | **v0.2.22** | [ARM64 APK](https://github.com/xinbinhan/beyondbridge/releases/download/v0.2.22/beyond-bridge-v0.2.22-android-arm64.apk) · [版本说明 / 对应源码](https://github.com/xinbinhan/beyondbridge/releases/tag/v0.2.22) |
-| Mac | **v0.2.22** | [Apple 芯片 PKG](https://github.com/xinbinhan/beyondbridge/releases/download/v0.2.22/beyond-bridge-v0.2.22-darwin-arm64.pkg) · [Intel PKG](https://github.com/xinbinhan/beyondbridge/releases/download/v0.2.22/beyond-bridge-v0.2.22-darwin-amd64.pkg) · [版本说明 / 对应源码](https://github.com/xinbinhan/beyondbridge/releases/tag/v0.2.22) |
-| Windows | **v0.2.22** | [x64 安装包](https://github.com/xinbinhan/beyondbridge/releases/download/v0.2.22/beyond-bridge-v0.2.22-windows-amd64-setup.exe) · [ARM64 安装包](https://github.com/xinbinhan/beyondbridge/releases/download/v0.2.22/beyond-bridge-v0.2.22-windows-arm64-setup.exe) · [版本说明 / 对应源码](https://github.com/xinbinhan/beyondbridge/releases/tag/v0.2.22) |
-| Linux P2P / 中继 | **v0.2.22** | [x86_64 程序](https://github.com/xinbinhan/beyondbridge/releases/download/v0.2.22/ldq-remote-relay-v0.2.22-linux-amd64) · [ARM64 程序](https://github.com/xinbinhan/beyondbridge/releases/download/v0.2.22/ldq-remote-relay-v0.2.22-linux-arm64) · [版本说明 / 对应源码](https://github.com/xinbinhan/beyondbridge/releases/tag/v0.2.22) |
+| Android 手机 | **v0.2.24** | [ARM64 APK](https://github.com/xinbinhan/beyondbridge/releases/download/v0.2.24/beyondbridge-v0.2.24-android-arm64.apk) · [版本说明 / 对应源码](https://github.com/xinbinhan/beyondbridge/releases/tag/v0.2.24) |
+| Mac | **v0.2.24** | [Apple 芯片 PKG](https://github.com/xinbinhan/beyondbridge/releases/download/v0.2.24/beyondbridge-v0.2.24-darwin-arm64.pkg) · [Intel PKG](https://github.com/xinbinhan/beyondbridge/releases/download/v0.2.24/beyondbridge-v0.2.24-darwin-amd64.pkg) · [版本说明 / 对应源码](https://github.com/xinbinhan/beyondbridge/releases/tag/v0.2.24) |
+| Windows | **v0.2.24** | [x64 安装包](https://github.com/xinbinhan/beyondbridge/releases/download/v0.2.24/beyondbridge-v0.2.24-windows-amd64-setup.exe) · [ARM64 安装包](https://github.com/xinbinhan/beyondbridge/releases/download/v0.2.24/beyondbridge-v0.2.24-windows-arm64-setup.exe) · [版本说明 / 对应源码](https://github.com/xinbinhan/beyondbridge/releases/tag/v0.2.24) |
+| Linux P2P / 中继 | **v0.2.24** | [x86_64 程序](https://github.com/xinbinhan/beyondbridge/releases/download/v0.2.24/beyondbridge-relay-v0.2.24-linux-amd64) · [ARM64 程序](https://github.com/xinbinhan/beyondbridge/releases/download/v0.2.24/beyondbridge-relay-v0.2.24-linux-arm64) · [版本说明 / 对应源码](https://github.com/xinbinhan/beyondbridge/releases/tag/v0.2.24) |
 
 **最新稳定源码只看 [`main`](https://github.com/xinbinhan/beyondbridge/tree/main)**；安装包的精确源码请打开相应版本说明，选择该 Release 的标签。`VERSION` 是构建默认值，不代表所有平台的当前版本。
 
