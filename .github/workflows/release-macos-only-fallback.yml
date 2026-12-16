@@ -1,0 +1,135 @@
+name: Complete Mac-only release with alternate runner
+on:
+  workflow_dispatch:
+    inputs:
+      source_sha:
+        required: true
+        type: string
+      primary_run:
+        required: true
+        type: string
+      version:
+        required: true
+        type: string
+      notes:
+        required: true
+        type: string
+permissions:
+  contents: write
+  actions: read
+concurrency:
+  group: mac-only-release-fallback
+  cancel-in-progress: false
+jobs:
+  complete:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.source_sha }}
+      - name: Validate source and previously completed platforms
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          SOURCE_SHA: ${{ inputs.source_sha }}
+          PRIMARY_RUN: ${{ inputs.primary_run }}
+          VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          [[ "$SOURCE_SHA" =~ ^[a-f0-9]{40}$ ]]
+          [[ "$PRIMARY_RUN" =~ ^[0-9]+$ ]]
+          [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
+          test "$(python3 -c 'import json; print(json.load(open("versions.json"))["darwin"])')" = "$VERSION"
+          gh api "repos/$REPO/actions/runs/$PRIMARY_RUN" > /tmp/primary-run.json
+          gh api "repos/$REPO/actions/runs/$PRIMARY_RUN/jobs?per_page=100" > /tmp/primary-jobs.json
+          python3 - <<'PY'
+          import json, os
+          run = json.load(open('/tmp/primary-run.json'))
+          assert run['head_sha'] == os.environ['SOURCE_SHA'], 'Source commits differ'
+          jobs = json.load(open('/tmp/primary-jobs.json'))['jobs']
+          expected = ['macOS arm64']
+          for prefix in expected:
+              matches = [j for j in jobs if j['name'].startswith(prefix + ' (')]
+              assert len(matches) == 1 and matches[0]['conclusion'] == 'success', f'Unverified platform: {prefix}'
+          PY
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: tools/beyondbridge-service/go.mod
+          cache-dependency-path: |
+            tools/beyondbridge-service/go.sum
+            tools/beyondbridge/go.sum
+      - name: Build and sign Intel packages
+        env:
+          VERSION: ${{ inputs.version }}
+          BEYONDBRIDGE_MACOS_P12_BASE64: ${{ secrets.BEYONDBRIDGE_MACOS_P12_BASE64 || secrets.LDQ_MACOS_P12_BASE64 }}
+          BEYONDBRIDGE_MACOS_P12_PASSWORD: ${{ secrets.BEYONDBRIDGE_MACOS_P12_PASSWORD || secrets.LDQ_MACOS_P12_PASSWORD }}
+          BEYONDBRIDGE_MACOS_CERT_SHA1: ${{ secrets.BEYONDBRIDGE_MACOS_CERT_SHA1 || secrets.LDQ_MACOS_CERT_SHA1 }}
+          APPLE_CODESIGN_IDENTITY: ${{ secrets.APPLE_CODESIGN_IDENTITY }}
+        run: |
+          set -euo pipefail
+          bash tools/ci/package-macos-release.sh --arch amd64 --version "$VERSION" --tag "v$VERSION" --formats dmg,pkg,zip --require-cert
+          python3 tools/ci/verify-macos-migration-pkg.py "dist/beyondbridge-v$VERSION-darwin-amd64.pkg"
+          mkdir -p /tmp/verify-app
+          ditto -x -k "dist/beyondbridge-v$VERSION-darwin-amd64-portable.zip" /tmp/verify-app
+          codesign --verify --deep --strict '/tmp/verify-app/BB远控.app'
+          codesign -d -r- '/tmp/verify-app/BB远控.app' 2>&1
+      - uses: actions/upload-artifact@v4
+        with:
+          name: darwin-amd64-packages
+          path: |
+            dist/beyondbridge-*-darwin-amd64.pkg
+            dist/beyondbridge-*-darwin-amd64.dmg
+            dist/beyondbridge-*-darwin-amd64-portable.zip
+          if-no-files-found: error
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.primary_run }}
+          path: release-assets
+          merge-multiple: true
+      - name: Verify complete release and generate checksums
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          cp dist/beyondbridge-v"$VERSION"-darwin-amd64* release-assets/
+          node tools/ci/verify-release-assets.mjs release-assets darwin
+          (cd release-assets && sha256sum * > SHA256SUMS.txt)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: complete-stable-release
+          path: release-assets/*
+      - name: Publish stable release and update manifest
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          SOURCE_SHA: ${{ inputs.source_sha }}
+          VERSION: ${{ inputs.version }}
+          CUSTOM_NOTES: ${{ inputs.notes }}
+        run: |
+          set -euo pipefail
+          printf '%s\n' "$CUSTOM_NOTES" > /tmp/release-notes.md
+          gh release create "darwin-v$VERSION" -R "$REPO" --target "$SOURCE_SHA" --title "Beyond Bridge v$VERSION" --notes-file /tmp/release-notes.md release-assets/*
+          mkdir -p manifest-prev manifest-out
+          gh release download latest-manifest -R "$REPO" --pattern update-manifest.json --dir manifest-prev
+          node tools/ci/build-manifest.mjs --repo "$REPO" --tag "darwin-v$VERSION" --component darwin --android-application-id com.beyondbridge.remote --semver "$VERSION" --assets-dir release-assets --sums release-assets/SHA256SUMS.txt --existing manifest-prev/update-manifest.json --notes-file /tmp/release-notes.md --out manifest-out/update-manifest.json
+          gh release upload latest-manifest manifest-out/update-manifest.json -R "$REPO" --clobber
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          path: stable-catalog
+      - name: Refresh stable download navigation
+        working-directory: stable-catalog
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          python3 tools/ci/release-catalog.py --publish-index
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add README.md
+          if ! git diff --cached --quiet; then
+            git commit -m 'docs: refresh recommended downloads'
+            git push origin HEAD:main
+          fi
