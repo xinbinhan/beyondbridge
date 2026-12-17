@@ -127,7 +127,7 @@ class DirectStreamEngine(
   @Volatile private var surface: Surface? = null
   @Volatile private var boundCodecSurface: Surface? = null
   @Volatile private var surfaceFrameRenderedListener: ((Surface) -> Unit)? = null
-  @Volatile private var lastNotifiedRenderedSurface: Surface? = null
+  private val surfacePresentation = SurfacePresentationTracker<Surface>()
   @Volatile private var streamWidth: Int = 1920
   @Volatile private var streamHeight: Int = 1080
   @Volatile private var captureWidth: Int = 1920
@@ -220,12 +220,12 @@ class DirectStreamEngine(
       val prevBound = boundCodecSurface
       this.surface = surface
       if (surface == null) {
-        lastNotifiedRenderedSurface = null
+        surfacePresentation.bind(null)
         releaseDecoder()
         return
       }
       if (prevBound !== surface) {
-        lastNotifiedRenderedSurface = null
+        surfacePresentation.bind(surface)
       }
       val infoW = streamWidth
       val infoH = streamHeight
@@ -241,6 +241,8 @@ class DirectStreamEngine(
         }.isSuccess
         if (!swapOk) {
           initOrResetDecoder(infoW, infoH, isHevc)
+          requestIdr()
+        } else {
           requestIdr()
         }
       }
@@ -1747,6 +1749,14 @@ class DirectStreamEngine(
 
           mediaCodec = codec
           boundCodecSurface = targetSurface
+          surfacePresentation.bind(targetSurface)
+          codec.setOnFrameRenderedListener({ renderedCodec, presentationTimeUs, _ ->
+            if (renderedCodec === mediaCodec) {
+              surfacePresentation.presented(presentationTimeUs)?.let { renderedSurface ->
+                surfaceFrameRenderedListener?.invoke(renderedSurface)
+              }
+            }
+          }, mainHandler)
           decoderRunning.set(true)
           renderThread = Thread({ renderOutputLoop(codec) }, "beyondbridge-stream-render").apply { start() }
           val lowLatCaps = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
@@ -1798,6 +1808,7 @@ class DirectStreamEngine(
   }
 
   private fun releaseDecoder() {
+    surfacePresentation.bind(null)
     decoderRunning.set(false)
     renderThread?.interrupt()
     renderThread = null
@@ -1903,23 +1914,22 @@ class DirectStreamEngine(
 
         // Drain all queued decoded frames and render only the latest frame for minimum latency.
         var latestIdx = idx
+        var latestPresentationTimeUs = info.presentationTimeUs
         var dropped = 0
         while (true) {
           val next = codec.dequeueOutputBuffer(info, 0L)
           if (next >= 0) {
             codec.releaseOutputBuffer(latestIdx, false)
             latestIdx = next
+            latestPresentationTimeUs = info.presentationTimeUs
             dropped++
           } else {
             break
           }
         }
-        codec.releaseOutputBuffer(latestIdx, System.nanoTime())
         val renderedTarget = boundCodecSurface
-        if (renderedTarget != null && renderedTarget !== lastNotifiedRenderedSurface) {
-          lastNotifiedRenderedSurface = renderedTarget
-          surfaceFrameRenderedListener?.invoke(renderedTarget)
-        }
+        surfacePresentation.submitted(renderedTarget, latestPresentationTimeUs)
+        codec.releaseOutputBuffer(latestIdx, System.nanoTime())
         val renderNowMs = SystemClock.elapsedRealtime()
         val prevRenderMs = lastRenderElapsedMs
         if (prevRenderMs > 0L) {

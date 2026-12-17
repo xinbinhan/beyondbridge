@@ -2279,7 +2279,10 @@ private fun RemoteSessionScreen(
       }
       LaunchedEffect(fullscreenTransitionSnapshot?.id) {
         val snap = fullscreenTransitionSnapshot ?: return@LaunchedEffect
-        delay(800L)
+        // Keep the cover across a cold decoder/surface handoff; normal dismissal
+        // comes from MediaCodec's actual frame-presented callback above.
+        // Bound the fallback so a failed decoder never leaves a frozen cover forever.
+        delay(8_000L)
         if (RemoteSessionCoordinator.fullscreenTransitionSnapshot.value?.id == snap.id) {
           transitionCoverAlpha.animateTo(
             targetValue = 0f,

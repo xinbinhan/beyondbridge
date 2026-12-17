@@ -85,6 +85,7 @@ class FloatingSessionOverlay(
   private var boundEngine: RdpEngine? = null
   private var boundSurface: Surface? = null
   private var pendingTransitionCover: Bitmap? = null
+  private var dockedTransitionSnapshot: Bitmap? = null
   @Volatile private var awaitingFirstLiveFrame: Boolean = false
   @Volatile private var hasRenderedLiveFrame: Boolean = false
   private var remoteWidth: Int = 1920
@@ -255,6 +256,9 @@ class FloatingSessionOverlay(
 
   fun captureSnapshot(): Bitmap? {
     if (!isShowing) return null
+    if (dockEdge != DockEdge.NONE) {
+      dockedTransitionSnapshot?.takeIf { !it.isRecycled }?.let { return it }
+    }
     val tv = textureView
     if (hasRenderedLiveFrame) {
       captureHighResTextureSnapshot(tv)?.let { return it }
@@ -359,6 +363,12 @@ class FloatingSessionOverlay(
     mainHandler.postDelayed(coverTimeoutRunnable, TRANSITION_COVER_TIMEOUT_MS)
   }
 
+  private fun restoreDockedTransitionCover() {
+    val snapshot = dockedTransitionSnapshot?.takeIf { !it.isRecycled } ?: return
+    hasRenderedLiveFrame = false
+    updateTransitionCover(snapshot)
+  }
+
   private fun fadeOutTransitionCover() {
     mainHandler.removeCallbacks(coverTimeoutRunnable)
     val cover = transitionCoverView ?: run {
@@ -414,6 +424,7 @@ class FloatingSessionOverlay(
     pendingTransitionCover = null
     awaitingFirstLiveFrame = false
     hasRenderedLiveFrame = false
+    dockedTransitionSnapshot = null
 
     val view = rootView
     rootView = null
@@ -816,10 +827,16 @@ class FloatingSessionOverlay(
       density = density,
     )
 
+    if (prevDock == DockEdge.NONE && decision.dockEdge != DockEdge.NONE && hasRenderedLiveFrame) {
+      // Capture while the visible TextureView still has a buffer. After a long
+      // offscreen stay the system may discard it and getBitmap can return black.
+      dockedTransitionSnapshot = captureHighResTextureSnapshot(textureView)
+    }
     dockEdge = decision.dockEdge
     updateEdgeHandleVisual(decision.dockEdge, previewAlpha = 1f)
 
     val poppingOut = prevDock != DockEdge.NONE && decision.dockEdge == DockEdge.NONE
+    if (poppingOut) restoreDockedTransitionCover()
     animateWindowTo(
       targetX = decision.targetX,
       targetY = decision.targetY,
@@ -840,6 +857,7 @@ class FloatingSessionOverlay(
     } else {
       margin
     }
+    restoreDockedTransitionCover()
     dockEdge = DockEdge.NONE
     updateEdgeHandleVisual(DockEdge.NONE, previewAlpha = 0f)
     animateWindowTo(targetX = targetX, targetY = targetY, useSpringPop = true)
@@ -1064,7 +1082,7 @@ class FloatingSessionOverlay(
     private const val AUTO_HIDE_DELAY_MS = 3000L
     private const val FULLSCREEN_HANDOFF_HIDE_DELAY_MS = 16L
     private const val TRANSITION_COVER_FADE_MS = 45L
-    private const val TRANSITION_COVER_TIMEOUT_MS = 800L
+    private const val TRANSITION_COVER_TIMEOUT_MS = 8_000L
   }
 }
 
