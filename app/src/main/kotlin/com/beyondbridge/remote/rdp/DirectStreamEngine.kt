@@ -1978,8 +1978,13 @@ class DirectStreamEngine(
         val dropInNow = droppedInputFramesCounter.get()
         val feedNsNow = feedTimeNsCounter.get()
         val rxPerSec = ((rxNow - lastRxBytes) / dtSec).toLong().coerceAtLeast(0L)
-        val rxFps = ((rxVidNow - lastRxVideoFrames) / dtSec).toInt().coerceAtLeast(0)
-        val fps = ((fpsNow - lastDecodedFrames) / dtSec).toInt().coerceAtLeast(0)
+        val videoProgress = sampleVideoInterval(
+          rxVidNow - lastRxVideoFrames,
+          fpsNow - lastDecodedFrames,
+          dtSec,
+        )
+        val rxFps = videoProgress.receivedFps
+        val fps = videoProgress.decodedFps
         val dOut = (dropOutNow - lastDroppedRenderFrames).coerceAtLeast(0L)
         val dIn = (dropInNow - lastDroppedInputFrames).coerceAtLeast(0L)
         val dFeedMs = (feedNsNow - lastFeedTimeNs).coerceAtLeast(0L) / 1_000_000.0
@@ -2000,11 +2005,11 @@ class DirectStreamEngine(
         lastIdrReqs = idrReqsNow
 
         if (socket?.isConnected == true && videoInfoReceived && surface?.isValid == true) {
-          if (fps > 0) {
+          if (videoProgress.decodedVideo) {
             consecutiveZeroVideoSecs = 0
             consecutiveWaitingIdrSecs = 0
           } else {
-            if (rxFps == 0) {
+            if (!videoProgress.receivedVideo) {
               consecutiveZeroVideoSecs++
               consecutiveWaitingIdrSecs = 0
             } else {
@@ -2021,7 +2026,7 @@ class DirectStreamEngine(
               lastStallIdrReqMs = now
               Log.w(
                 TAG,
-                "Video stall detected (rxFps=$rxFps decFps=$fps zeroSecs=$consecutiveZeroVideoSecs waitIdrSecs=$consecutiveWaitingIdrSecs), requesting IDR",
+                "Video stall detected (rxFps=$rxFps decFps=$fps rxFrames=${videoProgress.receivedFrames} decFrames=${videoProgress.decodedFrames} intervalMs=${(dtSec * 1000).toLong()} zeroSecs=$consecutiveZeroVideoSecs waitIdrSecs=$consecutiveWaitingIdrSecs), requesting IDR",
               )
               requestIdr()
             }
@@ -2080,7 +2085,7 @@ class DirectStreamEngine(
           preferredTunnelAddr = failoverTarget.addr
           Log.w(
             TAG,
-            "Stream blackout detected (zeroSecs=$consecutiveZeroVideoSecs tunnelConnected=${tunnelSnap?.connected}), auto-reconnecting via route=${failoverTarget.route.ifBlank { "auto" }} addr=${failoverTarget.addr}",
+            "Stream blackout detected (zeroSecs=$consecutiveZeroVideoSecs rxFrames=${videoProgress.receivedFrames} decFrames=${videoProgress.decodedFrames} tunnelConnected=${tunnelSnap?.connected}), auto-reconnecting via route=${failoverTarget.route.ifBlank { "auto" }} addr=${failoverTarget.addr}",
           )
           mainHandler.post {
             if (gen == ioGeneration.get() && !manualDisconnect && !hostUpdateRecovery.isActive()) {
@@ -2130,7 +2135,7 @@ class DirectStreamEngine(
           val capLog = if (freshHostMetrics) hostMetricsCapKbps else (tunnelSnap?.hostCapKbps ?: 0L)
           Log.i(
             TAG,
-            "[rx-perf] route=${base.activeRoute.ifBlank { base.activeTunnelMode }} rxFps=$rxFps decFps=$fps dropIn=$dIn dropOut=$dOut avgFeed=${"%.2f".format(avgFeedMs)}ms rxMbps=${"%.2f".format(rxPerSec * 8.0 / 1_000_000.0)} rtt=${"%.1f".format(base.rttMs)} jit=${"%.1f".format(base.jitterMs)} loss=${"%.2f".format(base.packetLossPercent)}% cwndKB=$cwndLog capKbps=$capLog",
+            "[rx-perf] route=${base.activeRoute.ifBlank { base.activeTunnelMode }} rxFps=$rxFps decFps=$fps rxFrames=${videoProgress.receivedFrames} decFrames=${videoProgress.decodedFrames} intervalMs=${(dtSec * 1000).toLong()} dropIn=$dIn dropOut=$dOut avgFeed=${"%.2f".format(avgFeedMs)}ms rxMbps=${"%.2f".format(rxPerSec * 8.0 / 1_000_000.0)} rtt=${"%.1f".format(base.rttMs)} jit=${"%.1f".format(base.jitterMs)} loss=${"%.2f".format(base.packetLossPercent)}% cwndKB=$cwndLog capKbps=$capLog",
           )
         }
         if (netemActive && videoInfoReceived) {
