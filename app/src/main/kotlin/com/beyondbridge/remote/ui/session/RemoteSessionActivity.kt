@@ -1709,6 +1709,9 @@ private fun RemoteSessionScreen(
   val statsHudPrefs = remember { panelContext.getSharedPreferences("beyondbridge_ui_prefs", Context.MODE_PRIVATE) }
   var showStatsHud by remember { mutableStateOf(statsHudPrefs.getBoolean("show_stats_hud", false)) }
   var showBrowserNavigation by remember { mutableStateOf(statsHudPrefs.getBoolean("show_browser_navigation", true)) }
+  var floatingButtonTransparency by remember {
+    mutableIntStateOf(statsHudPrefs.getInt("floating_button_transparency_percent", 0).coerceIn(0, 80))
+  }
   var statsHudTextColor by remember { mutableStateOf(statsHudColor(statsHudPrefs)) }
   val setShowStatsHud: (Boolean) -> Unit = { enabled ->
     showStatsHud = enabled
@@ -2563,6 +2566,7 @@ private fun RemoteSessionScreen(
         keyboardActive = softKeyboardActive || imeVisible || computerKeyboardVisible,
         viewOnly = viewOnly,
         showBrowserNavigation = showBrowserNavigation,
+        buttonOpacity = 1f - floatingButtonTransparency / 100f,
         accessoryBarHeightPx = reservedAccessoryBarHeightPx,
         accessoryRevealFraction = accessoryBarRevealFraction,
         overlayRegistry = overlayRegistry,
@@ -3802,6 +3806,27 @@ private fun RemoteSessionScreen(
                               showBrowserNavigation = enabled
                               statsHudPrefs.edit().putBoolean("show_browser_navigation", enabled).apply()
                             },
+                          )
+                          Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                          ) {
+                            Text("悬浮按钮透明度", style = MaterialTheme.typography.bodyMedium, color = TextPrimary)
+                            Text("${floatingButtonTransparency}%", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
+                          }
+                          Text(
+                            "统一调整键盘、设置和浏览器前后按钮；数值越大越透明",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = TextMuted,
+                          )
+                          MinimalSlider(
+                            value = floatingButtonTransparency.toFloat(),
+                            onValueChange = { floatingButtonTransparency = it.roundToInt().coerceIn(0, 80) },
+                            onValueChangeFinished = {
+                              statsHudPrefs.edit().putInt("floating_button_transparency_percent", floatingButtonTransparency).apply()
+                            },
+                            valueRange = 0f..80f,
                           )
                           MinimalSwitchRow(
                             title = "状态监控浮层",
@@ -5787,6 +5812,7 @@ internal fun DraggableSessionFloatingButtons(
   keyboardActive: Boolean,
   viewOnly: Boolean,
   showBrowserNavigation: Boolean = true,
+  buttonOpacity: Float = 1f,
   accessoryBarHeightPx: Int = 0,
   accessoryRevealFraction: Float = 1f,
   overlayRegistry: OverlayBoundsRegistry,
@@ -5859,7 +5885,9 @@ internal fun DraggableSessionFloatingButtons(
         overlayKey = floatingButtonPreferencePrefix(id), overlayRegistry = overlayRegistry,
         containerColor = Color(0x943C3C44), iconTint = tint,
         borderColor = if (active) tint.copy(alpha = 0.85f) else Color(0x42FFFFFF),
-        modifier = Modifier.semantics {
+        modifier = Modifier.graphicsLayer {
+          alpha = buttonOpacity.coerceIn(0.2f, 1f)
+        }.semantics {
           contentDescription = when (id) {
             FloatingSessionButton.CONTROL -> "远程设置"
             FloatingSessionButton.KEYBOARD -> "键盘"
