@@ -88,6 +88,7 @@ class FloatingSessionOverlay(
   private var dockedTransitionSnapshot: Bitmap? = null
   @Volatile private var awaitingFirstLiveFrame: Boolean = false
   @Volatile private var hasRenderedLiveFrame: Boolean = false
+  private var lastTextureUpdateMs: Long = 0L
   private var remoteWidth: Int = 1920
   private var remoteHeight: Int = 1080
   private var isLargeSize: Boolean = false
@@ -257,7 +258,7 @@ class FloatingSessionOverlay(
   fun captureSnapshot(): Bitmap? {
     if (!isShowing) return null
     if (dockEdge != DockEdge.NONE) {
-      dockedTransitionSnapshot?.takeIf { !it.isRecycled }?.let { return it }
+      captureDockedSnapshot()?.let { return it }
     }
     val tv = textureView
     if (hasRenderedLiveFrame) {
@@ -268,6 +269,13 @@ class FloatingSessionOverlay(
       return coverBmp
     }
     return captureHighResTextureSnapshot(tv)
+  }
+
+  private fun captureDockedSnapshot(): Bitmap? {
+    if (hasFreshDockedFrame(hasRenderedLiveFrame, lastTextureUpdateMs, android.os.SystemClock.elapsedRealtime())) {
+      captureHighResTextureSnapshot(textureView)?.let { return it }
+    }
+    return dockedTransitionSnapshot?.takeIf { !it.isRecycled }
   }
 
   private fun captureHighResTextureSnapshot(tv: TextureView?): Bitmap? {
@@ -364,7 +372,7 @@ class FloatingSessionOverlay(
   }
 
   private fun restoreDockedTransitionCover() {
-    val snapshot = dockedTransitionSnapshot?.takeIf { !it.isRecycled } ?: return
+    val snapshot = captureDockedSnapshot() ?: return
     hasRenderedLiveFrame = false
     updateTransitionCover(snapshot)
   }
@@ -380,7 +388,8 @@ class FloatingSessionOverlay(
     cover.animate().cancel()
     cover.animate()
       .alpha(0f)
-      .setDuration(TRANSITION_COVER_FADE_MS)
+      .setStartDelay(SessionTransitionTiming.FRAME_SETTLE_MS)
+      .setDuration(SessionTransitionTiming.COVER_FADE_MS)
       .withEndAction {
         if (transitionCoverView === cover) {
           cover.visibility = View.GONE
@@ -424,6 +433,7 @@ class FloatingSessionOverlay(
     pendingTransitionCover = null
     awaitingFirstLiveFrame = false
     hasRenderedLiveFrame = false
+    lastTextureUpdateMs = 0L
     dockedTransitionSnapshot = null
 
     val view = rootView
@@ -508,6 +518,7 @@ class FloatingSessionOverlay(
 
         override fun onSurfaceTextureUpdated(st: SurfaceTexture) {
           hasRenderedLiveFrame = true
+          lastTextureUpdateMs = android.os.SystemClock.elapsedRealtime()
           if (awaitingFirstLiveFrame) {
             awaitingFirstLiveFrame = false
             fadeOutTransitionCover()
@@ -1081,8 +1092,7 @@ class FloatingSessionOverlay(
   companion object {
     private const val AUTO_HIDE_DELAY_MS = 3000L
     private const val FULLSCREEN_HANDOFF_HIDE_DELAY_MS = 16L
-    private const val TRANSITION_COVER_FADE_MS = 45L
-    private const val TRANSITION_COVER_TIMEOUT_MS = 8_000L
+    private const val TRANSITION_COVER_TIMEOUT_MS = SessionTransitionTiming.COVER_TIMEOUT_MS
   }
 }
 
@@ -1150,7 +1160,7 @@ class FullscreenTransitionBridgeOverlay(context: Context) {
         WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
         WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS or
         WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED,
-      PixelFormat.OPAQUE,
+      PixelFormat.TRANSLUCENT,
     ).apply {
       gravity = Gravity.TOP or Gravity.START
       x = 0
@@ -1178,12 +1188,25 @@ class FullscreenTransitionBridgeOverlay(context: Context) {
     }
   }
 
+  fun dismissSmoothly() {
+    val view = bridgeView ?: return
+    mainHandler.removeCallbacks(safetyDismissRunnable)
+    view.animate().cancel()
+    view.animate()
+      .alpha(0f)
+      .setDuration(SessionTransitionTiming.COVER_FADE_MS)
+      .withEndAction { if (bridgeView === view) dismiss() }
+      .start()
+    mainHandler.postDelayed(safetyDismissRunnable, SessionTransitionTiming.COVER_FADE_MS + 250L)
+  }
+
   fun dismiss() {
     mainHandler.removeCallbacks(safetyDismissRunnable)
     val view = bridgeView
     val iv = bridgeImageView
     bridgeView = null
     bridgeImageView = null
+    view?.animate()?.cancel()
     iv?.setImageDrawable(null)
     if (view != null && view.isAttachedToWindow) {
       runCatching { windowManager.removeViewImmediate(view) }

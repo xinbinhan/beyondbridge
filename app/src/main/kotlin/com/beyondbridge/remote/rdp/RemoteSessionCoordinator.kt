@@ -638,6 +638,12 @@ object RemoteSessionCoordinator {
     bridge.dismiss()
   }
 
+  fun fadeFullscreenTransitionBridge() {
+    val bridge = fullscreenBridgeOverlay ?: return
+    fullscreenBridgeOverlay = null
+    bridge.dismissSmoothly()
+  }
+
   fun clearFullscreenTransitionSnapshot(expectedId: Long? = null) {
     val cur = _fullscreenTransitionSnapshot.value ?: return
     if (expectedId == null || cur.id == expectedId) {

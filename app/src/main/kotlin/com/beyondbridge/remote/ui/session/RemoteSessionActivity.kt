@@ -344,7 +344,7 @@ class RemoteSessionActivity : ComponentActivity() {
   }
   }
   private val bridgeDismissRunnable = Runnable {
-    RemoteSessionCoordinator.dismissFullscreenTransitionBridge()
+    RemoteSessionCoordinator.fadeFullscreenTransitionBridge()
   }
   private val overlayBoundsRegistry = OverlayBoundsRegistry()
   private val profilePersistExecutor = Executors.newSingleThreadExecutor()
@@ -1201,6 +1201,7 @@ class RemoteSessionActivity : ComponentActivity() {
           sv.postOnAnimation {
             if (RemoteSessionCoordinator.fullscreenTransitionSnapshot.value?.id == snap.id) {
               renderedTransitionSnapshotIdState.longValue = snap.id
+              scheduleDismissFullscreenBridgeIfFocused()
             }
           }
         }
@@ -1328,6 +1329,10 @@ class RemoteSessionActivity : ComponentActivity() {
       return
     }
     if (!hasWindowFocus()) return
+    if (!isFullscreenTransitionFrameReady(
+        RemoteSessionCoordinator.fullscreenTransitionSnapshot.value?.id,
+        renderedTransitionSnapshotIdState.longValue,
+      )) return
     pendingBridgeDismiss = false
     mainHandler.removeCallbacks(bridgeDismissRunnable)
     val decor = window.decorView
@@ -2270,9 +2275,10 @@ private fun RemoteSessionScreen(
       LaunchedEffect(fullscreenTransitionSnapshot?.id, renderedTransitionSnapshotId, isSessionEndedOrError) {
         val snap = fullscreenTransitionSnapshot ?: return@LaunchedEffect
         if (renderedTransitionSnapshotId == snap.id || isSessionEndedOrError) {
+          if (!isSessionEndedOrError) delay(SessionTransitionTiming.FRAME_SETTLE_MS)
           transitionCoverAlpha.animateTo(
             targetValue = 0f,
-            animationSpec = tween(durationMillis = 45),
+            animationSpec = tween(durationMillis = SessionTransitionTiming.COVER_FADE_MS.toInt()),
           )
           onClearTransitionSnapshot(snap.id)
         }
@@ -2282,11 +2288,11 @@ private fun RemoteSessionScreen(
         // Keep the cover across a cold decoder/surface handoff; normal dismissal
         // comes from MediaCodec's actual frame-presented callback above.
         // Bound the fallback so a failed decoder never leaves a frozen cover forever.
-        delay(8_000L)
+        delay(SessionTransitionTiming.COVER_TIMEOUT_MS)
         if (RemoteSessionCoordinator.fullscreenTransitionSnapshot.value?.id == snap.id) {
           transitionCoverAlpha.animateTo(
             targetValue = 0f,
-            animationSpec = tween(durationMillis = 60),
+            animationSpec = tween(durationMillis = SessionTransitionTiming.COVER_FADE_MS.toInt()),
           )
           onClearTransitionSnapshot(snap.id)
         }
