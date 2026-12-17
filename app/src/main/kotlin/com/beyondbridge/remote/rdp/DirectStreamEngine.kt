@@ -217,16 +217,15 @@ class DirectStreamEngine(
 
   override fun attachSurface(surface: Surface?, width: Int, height: Int) {
     synchronized(decoderLock) {
-      val prevBound = boundCodecSurface
       this.surface = surface
       if (surface == null) {
         surfacePresentation.bind(null)
         releaseDecoder()
         return
       }
-      if (prevBound !== surface) {
-        surfacePresentation.bind(surface)
-      }
+      // Re-arm even when Android reuses a Surface instance on resume: an
+      // earlier presentation cannot dismiss a newly installed transition cover.
+      surfacePresentation.bind(surface)
       val infoW = streamWidth
       val infoH = streamHeight
       val isHevc = activeIsHevc
