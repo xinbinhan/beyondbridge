@@ -20,6 +20,7 @@ import com.beyondbridge.remote.input.SoftKeyboardHeldModifiers
 import com.beyondbridge.remote.ui.theme.AppThemeMode
 import com.beyondbridge.remote.ui.theme.BeyondBridgeRemoteTheme
 import java.io.File
+import kotlin.math.roundToInt
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -35,6 +36,44 @@ class ComputerKeyboardPanelTest {
   @Test fun keyboardButtonRequiresLongPressToMove() = verifyFloatingButton(FloatingSessionButton.KEYBOARD)
   @Test fun browserBackButtonRequiresLongPressToMove() = verifyFloatingButton(FloatingSessionButton.BACK)
   @Test fun browserForwardButtonRequiresLongPressToMove() = verifyFloatingButton(FloatingSessionButton.FORWARD)
+
+  @Test fun translucentButtonsKeepCircularHaloOnWhiteBackground() {
+    val context = InstrumentationRegistry.getInstrumentation().targetContext
+    val prefs = context.getSharedPreferences("white-orbs-test", android.content.Context.MODE_PRIVATE)
+    prefs.edit().clear().commit()
+    var opacity by mutableFloatStateOf(1f)
+    rule.setContent {
+      BeyondBridgeRemoteTheme(themeMode = AppThemeMode.LIGHT) {
+        Box(Modifier.requiredSize(360.dp, 760.dp).background(Color.White).testTag("preview")) {
+          DraggableSessionFloatingButtons(
+            isConnected = true, keyboardActive = false, viewOnly = false,
+            buttonOpacity = opacity, overlayRegistry = remember { OverlayBoundsRegistry() },
+            onOpenPanel = { _, _ -> }, onToggleKeyboard = {}, buttonPreferences = prefs,
+          )
+        }
+      }
+    }
+    for (alpha in listOf(1f, 0.5f, 0.2f)) {
+      rule.runOnIdle { opacity = alpha }
+      rule.waitForIdle()
+      val root = rule.onNodeWithTag("preview").fetchSemanticsNode().boundsInRoot
+      val bitmap = rule.onNodeWithTag("preview").captureToImage().asAndroidBitmap()
+      for (label in listOf("远程设置", "键盘", "浏览器后退", "浏览器前进")) {
+        val bounds = rule.onNodeWithContentDescription(label).fetchSemanticsNode().boundsInRoot
+        val left = (bounds.left - root.left).roundToInt()
+        val top = (bounds.top - root.top).roundToInt()
+        val middle = (bounds.center.y - root.top).roundToInt()
+        // The circular halo extends beyond the 42dp hit area. An offscreen
+        // alpha layer clips this pixel to white and produces flat edges.
+        val halo = android.graphics.Color.red(bitmap.getPixel(left - 2, middle))
+        assertTrue("$label halo clipped at opacity $alpha: $halo", halo < 254)
+        val corner = android.graphics.Color.red(bitmap.getPixel(left + 1, top + 1))
+        assertTrue("$label has a rectangular corner at opacity $alpha: $corner", corner >= 254)
+      }
+      save("floating-buttons-white-${(alpha * 100).roundToInt()}")
+    }
+    prefs.edit().clear().commit()
+  }
 
   @Test fun navigationButtonsToggleMovePersistAndFitPhoneLandscape() {
     val context = InstrumentationRegistry.getInstrumentation().targetContext

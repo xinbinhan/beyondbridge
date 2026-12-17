@@ -5885,9 +5885,8 @@ internal fun DraggableSessionFloatingButtons(
         overlayKey = floatingButtonPreferencePrefix(id), overlayRegistry = overlayRegistry,
         containerColor = Color(0x943C3C44), iconTint = tint,
         borderColor = if (active) tint.copy(alpha = 0.85f) else Color(0x42FFFFFF),
-        modifier = Modifier.graphicsLayer {
-          alpha = buttonOpacity.coerceIn(0.2f, 1f)
-        }.semantics {
+        opacity = buttonOpacity,
+        modifier = Modifier.semantics {
           contentDescription = when (id) {
             FloatingSessionButton.CONTROL -> "远程设置"
             FloatingSessionButton.KEYBOARD -> "键盘"
@@ -5947,7 +5946,9 @@ internal fun DraggableFloatingIconButton(
   onDragEnd: () -> Unit,
   onClick: () -> Unit,
   modifier: Modifier = Modifier,
+  opacity: Float = 1f,
 ) {
+  val visualOpacity = opacity.coerceIn(0.2f, 1f)
   val touchSlop = LocalViewConfiguration.current.touchSlop
   val longPressTimeoutMs = LocalViewConfiguration.current.longPressTimeoutMillis
   val targetOffset = IntOffset(targetLeftPx.roundToInt(), targetTopPx.roundToInt())
@@ -5998,7 +5999,7 @@ internal fun DraggableFloatingIconButton(
             colorStops = arrayOf(
               0.0f to Color.Transparent,
               (rimStop - 0.02f).coerceAtLeast(0f) to Color.Transparent,
-              rimStop to Color(0x36000000),
+              rimStop to Color(0x36000000).let { it.copy(alpha = it.alpha * visualOpacity) },
               1.0f to Color.Transparent,
             ),
             center = center,
@@ -6081,8 +6082,8 @@ internal fun DraggableFloatingIconButton(
           }
         },
       shape = CircleShape,
-      color = containerColor,
-      border = BorderStroke(1.dp, borderColor),
+      color = containerColor.copy(alpha = containerColor.alpha * visualOpacity),
+      border = BorderStroke(1.dp, borderColor.copy(alpha = borderColor.alpha * visualOpacity)),
       shadowElevation = 0.dp,
     ) {
       Box(
@@ -6091,7 +6092,7 @@ internal fun DraggableFloatingIconButton(
       ) {
         MinimalVectorIcon(
           glyph = glyph,
-          tint = iconTint,
+          tint = iconTint.copy(alpha = iconTint.alpha * visualOpacity),
           modifier = Modifier.size(21.dp),
         )
       }
