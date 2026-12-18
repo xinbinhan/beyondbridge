@@ -971,7 +971,7 @@ final class MacVirtualDisplayManager {
     }
 
     func deactivate(permanently: Bool = false) {
-        nestedRdpDisplayRefresh.cancel()
+        nestedRdpDisplayRefresh.cancel(abandonInFlight: permanently)
         removeTopologyObserver()
         curtain.close(permanently: permanently)
         inputGuard.stop()

@@ -327,7 +327,7 @@ class DirectStreamEngine(
     val now = SystemClock.elapsedRealtime()
     if (foreground && resumeProfile?.isMacOsHost == true && resumeProfile.autoUnlockWindows
       && resumeProfile.unlockPassword.isNotBlank() && !extendDisplayEnabled
-      && socket?.isConnected == true && now - lastResumeLockQueryMs >= 5_000L) {
+      && sessionEstablished && socket?.isConnected == true && now - lastResumeLockQueryMs >= 5_000L) {
       lastResumeLockQueryMs = now
       val query = resumeLockQuerySequence.incrementAndGet()
       pendingResumeLockQuery = query

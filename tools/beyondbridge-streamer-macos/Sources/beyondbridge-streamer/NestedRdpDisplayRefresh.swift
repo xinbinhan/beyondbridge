@@ -8,11 +8,13 @@ import BeyondBridgeStreamerCore
 final class NestedRdpDisplayRefresh {
     private let lock = NSLock()
     private var generation: UInt64 = 0
+    private var closing = false
     private var inFlight = false // Main queue only.
     private var captureReady: (id: UInt64, semaphore: DispatchSemaphore)?
 
-    func cancel() {
+    func cancel(abandonInFlight: Bool = false) {
         lock.lock(); generation &+= 1
+        closing = closing || abandonInFlight
         let ready = captureReady; captureReady = nil
         lock.unlock()
         ready?.semaphore.signal()
@@ -54,6 +56,11 @@ final class NestedRdpDisplayRefresh {
     private func isCurrent(_ request: UInt64) -> Bool {
         lock.lock(); defer { lock.unlock() }
         return generation == request
+    }
+
+    private var isClosing: Bool {
+        lock.lock(); defer { lock.unlock() }
+        return closing
     }
 
     private func focusedWindow(_ app: AXUIElement) -> AXUIElement? {
@@ -135,7 +142,7 @@ final class NestedRdpDisplayRefresh {
             guard setSize(nudged, window: window) else { finish(request); return }
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) { [self] in
                 // Don't overwrite a user resize, focus change, or fullscreen action.
-                guard isSameFocusedWindow(window, app: app, pid: pid), !isFullScreen(window),
+                guard !isClosing, isSameFocusedWindow(window, app: app, pid: pid), !isFullScreen(window),
                       let current = windowRect(window), abs(current.width - nudged.width) < 1,
                       abs(current.height - nudged.height) < 1 else { finish(request); return }
                 let bounds = CGDisplayBounds(displayID)
@@ -152,7 +159,7 @@ final class NestedRdpDisplayRefresh {
 
     private func restoreFullscreen(window: AXUIElement, app: AXUIElement, pid: pid_t,
                                    displayID: CGDirectDisplayID, request: UInt64, retry: Bool) {
-        guard isSameFocusedWindow(window, app: app, pid: pid) else { finish(request); return }
+        guard !isClosing, isSameFocusedWindow(window, app: app, pid: pid) else { finish(request); return }
         let ok = isFullScreen(window)
             || AXUIElementSetAttributeValue(window, "AXFullScreen" as CFString, kCFBooleanTrue) == .success
         if ok {
@@ -181,7 +188,7 @@ final class NestedRdpDisplayRefresh {
         let deadline = DispatchTime.now().uptimeNanoseconds + UInt64(budget * 1_000_000_000)
         var stability = NestedRdpWindowStability()
         func poll() {
-            guard isSameFocusedWindow(window, app: app, pid: pid) else { done(false); return }
+            guard !isClosing, isSameFocusedWindow(window, app: app, pid: pid) else { done(false); return }
             let now = DispatchTime.now().uptimeNanoseconds
             if let rect = windowRect(window), stability.observe(x: rect.minX, y: rect.minY,
                 width: rect.width, height: rect.height, fullscreen: isFullScreen(window),
