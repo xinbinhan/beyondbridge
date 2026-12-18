@@ -9,6 +9,8 @@ import QuartzCore
 /// Blocks local physical HID input when requested and/or constrains cursor movement inside
 /// the active virtual display during privacy screen mode.
 final class LocalInputAndCursorGuard {
+    // Installed once by the runtime, before any guarded session starts.
+    var onPhysicalActivity: ((CGEvent) -> Void)?
     private let lock = NSLock()
     private var tap: CFMachPort?
     private var runLoopSource: CFRunLoopSource?
@@ -158,6 +160,8 @@ final class LocalInputAndCursorGuard {
         if VirtualDisplayMath.isInjectedEventTag(event.getIntegerValueField(.eventSourceUserData)) {
             return Unmanaged.passUnretained(event)
         }
+
+        onPhysicalActivity?(event)
 
         // Local emergency escape chord: Ctrl + Option + Cmd + Escape lifts local block/curtain immediately.
         if type == .keyDown {

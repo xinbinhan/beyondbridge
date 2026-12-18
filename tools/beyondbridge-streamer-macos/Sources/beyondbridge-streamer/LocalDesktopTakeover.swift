@@ -9,6 +9,11 @@ final class LocalDesktopTakeover {
     private var tap: CFMachPort?
     private var source: CFRunLoopSource?
 
+    func observe(_ event: CGEvent) {
+        guard event.getIntegerValueField(.eventSourceUnixProcessID) == 0,
+              !VirtualDisplayMath.isInjectedEventTag(event.getIntegerValueField(.eventSourceUserData)) else { return }
+        lock.lock(); requested = true; lock.unlock()
+    }
     func reset() { lock.lock(); requested = false; lock.unlock() }
     var shouldRestore: Bool {
         lock.lock(); let value = requested; lock.unlock()

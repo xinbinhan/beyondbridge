@@ -282,6 +282,9 @@ final class StreamServerRuntime {
         if !retainedDesktop { localDesktop.reset() }
         let state = ActiveSessionContext(cfg: initialCfg, vddManager: desktopManager)
         state.localTakeover = { [self] in localDesktop.shouldRestore }
+        state.vddManager.inputGuard.onPhysicalActivity = { [weak localDesktop] event in
+            localDesktop?.observe(event)
+        }
         defer {
             state.teardownAll()
             state.lock.lock()
