@@ -784,7 +784,7 @@ final class MacVirtualDisplayManager {
 
         if NestedRdpDisplayPolicy.needsRefresh(previous: previousSpec, next: spec,
             newlyCreated: newlyCreated, extendDisplay: extendDisplay, manageWindows: manageWindows) {
-            nestedRdpDisplayRefresh.refreshBeforeCapture(displayID: did)
+            nestedRdpDisplayRefresh.refreshBeforeCapture(displayID: did, folded: NestedRdpDisplayPolicy.enteringOuterScreen(previous: previousSpec, next: spec))
         }
 
         fputs("[vdd] ✅ active id=\(did) stream=\(spec.streamWidth)x\(spec.streamHeight) logical=\(spec.logicalWidth)x\(spec.logicalHeight) hiDPI=\(spec.hiDPI) @\(spec.fps)Hz extend=\(extendDisplay) privacy=\(effPrivacy) headless=\(headlessFallback) main=\(CGMainDisplayID()) bounds=\(finalBounds)\n", stdout)

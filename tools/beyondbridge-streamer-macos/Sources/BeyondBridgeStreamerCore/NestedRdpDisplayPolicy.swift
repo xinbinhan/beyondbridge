@@ -1,6 +1,18 @@
 import Foundation
 
 public enum NestedRdpDisplayPolicy {
+    public static func enteringOuterScreen(previous: VirtualDisplaySpec?, next: VirtualDisplaySpec) -> Bool {
+        guard let previous else { return false }
+        return Double(previous.streamHeight) <= Double(previous.streamWidth) * 1.8
+            && Double(next.streamHeight) > Double(next.streamWidth) * 1.8
+    }
+
+    public static func overlapsTarget(_ window: CGRect, _ display: CGRect) -> Bool {
+        let overlap = window.intersection(display)
+        guard !overlap.isEmpty else { return false }
+        return overlap.width * overlap.height >= min(window.width * window.height, display.width * display.height) * 0.5
+    }
+
     public static func needsRefresh(previous: VirtualDisplaySpec?, next: VirtualDisplaySpec,
                                     newlyCreated: Bool, extendDisplay: Bool, manageWindows: Bool) -> Bool {
         guard let previous, !newlyCreated, !extendDisplay, manageWindows else { return false }

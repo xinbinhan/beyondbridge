@@ -21,7 +21,7 @@ final class NestedRdpDisplayRefresh {
         // An already started size/fullscreen pulse must still restore its window.
     }
 
-    func refreshBeforeCapture(displayID: CGDirectDisplayID) {
+    func refreshBeforeCapture(displayID: CGDirectDisplayID, folded: Bool) {
         let semaphore = DispatchSemaphore(value: 0)
         lock.lock(); generation &+= 1; let request = generation
         let previous = captureReady
@@ -29,7 +29,7 @@ final class NestedRdpDisplayRefresh {
         lock.unlock()
         previous?.semaphore.signal()
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) { [self] in
-            refresh(displayID: displayID, request: request)
+            refresh(displayID: displayID, request: request, folded: folded)
         }
         guard !Thread.isMainThread else { return }
         if semaphore.wait(timeout: .now() + 2.4) == .timedOut {
@@ -96,12 +96,18 @@ final class NestedRdpDisplayRefresh {
         return CGRect(origin: point, size: dimensions)
     }
 
-    private func refresh(displayID: CGDirectDisplayID, request: UInt64) {
-        guard isCurrent(request), CGDisplayIsActive(displayID) != 0,
+    private func setSize(_ size: CGSize, window: AXUIElement) -> Bool {
+        var size = size
+        guard let value = AXValueCreate(.cgSize, &size) else { return false }
+        return AXUIElementSetAttributeValue(window, kAXSizeAttribute as CFString, value) == .success
+    }
+
+    private func refresh(displayID: CGDirectDisplayID, request: UInt64, folded: Bool) {
+        guard !isClosing, isCurrent(request), CGDisplayIsActive(displayID) != 0,
               !SessionState.current().isLockedOrPreLogin else { releaseCapture(request); return }
         if inFlight {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.06) { [self] in
-                refresh(displayID: displayID, request: request)
+                refresh(displayID: displayID, request: request, folded: folded)
             }
             return
         }
@@ -115,18 +121,70 @@ final class NestedRdpDisplayRefresh {
             releaseCapture(request)
             return
         }
-        let overlap = rect.intersection(CGDisplayBounds(displayID))
-        guard !overlap.isNull, overlap.width * overlap.height >= rect.width * rect.height * 0.5 else { releaseCapture(request); return }
+        let bounds = CGDisplayBounds(displayID)
+        guard NestedRdpDisplayPolicy.overlapsTarget(rect, bounds) else { releaseCapture(request); return }
         let pid = running.processIdentifier
         let fullScreen = isFullScreen(window)
         inFlight = true
-        // Windows App owns its ordinary/fullscreen presentation views. Observe
-        // their layout; never resize them or toggle a Space as a redraw workaround.
-        awaitWindow(window, app: app, pid: pid, fullscreen: fullScreen, budget: 0.9,
-                    expectedBounds: fullScreen ? CGDisplayBounds(displayID) : nil) { [self] stable in
-            fputs("[nested-rdp-display] native layout observed display=\(displayID) fullscreen=\(fullScreen) stable=\(stable)\n", stderr)
-            finish(request)
+        if fullScreen {
+            // Only cycle native fullscreen on a transition to a narrow outer display.
+            if folded, isCurrent(request),
+               isSameFocusedWindow(window, app: app, pid: pid),
+               AXUIElementSetAttributeValue(window, "AXFullScreen" as CFString, kCFBooleanFalse) == .success {
+                awaitWindow(window, app: app, pid: pid, fullscreen: false, budget: 0.7) { [self] _ in
+                    restoreFullscreen(window: window, app: app, pid: pid, displayID: displayID, request: request, retry: true)
+                }
+                return
+            }
+            awaitWindow(window, app: app, pid: pid, fullscreen: true, budget: 0.9,
+                        expectedBounds: CGDisplayBounds(displayID)) { [self] stable in
+                fputs("[nested-rdp-display] native fullscreen layout observed display=\(displayID) stable=\(stable)\n", stderr)
+                finish(request)
+            }
+        } else {
+            let nudged = CGSize(width: max(100, rect.width - 2), height: max(100, rect.height - 2))
+            guard isCurrent(request), isSameFocusedWindow(window, app: app, pid: pid), setSize(nudged, window: window) else { finish(request); return }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) { [self] in
+                // Don't overwrite a user resize, focus change, or fullscreen action.
+                guard !isClosing, isSameFocusedWindow(window, app: app, pid: pid), !isFullScreen(window),
+                      let current = windowRect(window), abs(current.width - nudged.width) < 1,
+                      abs(current.height - nudged.height) < 1 else { finish(request); return }
+                let bounds = CGDisplayBounds(displayID)
+                let restored = CGSize(width: min(rect.width, max(100, bounds.width)),
+                                      height: min(rect.height, max(100, bounds.height)))
+                guard setSize(restored, window: window) else { finish(request); return }
+                awaitWindow(window, app: app, pid: pid, fullscreen: false, budget: 0.35) { [self] stable in
+                    fputs("[nested-rdp-display] window ready before capture display=\(displayID) stable=\(stable)\n", stderr)
+                    finish(request)
+                }
+            }
         }
+    }
+
+    private func restoreFullscreen(window: AXUIElement, app: AXUIElement, pid: pid_t,
+                                   displayID: CGDirectDisplayID, request: UInt64, retry: Bool) {
+        guard !isClosing, !SessionState.current().isLockedOrPreLogin, isSameFocusedWindow(window, app: app, pid: pid) else { finish(request); return }
+        let ok = isFullScreen(window)
+            || AXUIElementSetAttributeValue(window, "AXFullScreen" as CFString, kCFBooleanTrue) == .success
+        if ok {
+            awaitWindow(window, app: app, pid: pid, fullscreen: true, budget: 0.7, expectedBounds: CGDisplayBounds(displayID)) { [self] stable in
+                if !stable && retry && isSameFocusedWindow(window, app: app, pid: pid) {
+                    restoreFullscreen(window: window, app: app, pid: pid, displayID: displayID, request: request, retry: false)
+                    return
+                }
+                fputs("[nested-rdp-display] fullscreen ready before capture display=\(displayID) stable=\(stable)\n", stderr)
+                finish(request)
+            }
+            return
+        }
+        if !ok && retry {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) { [self] in
+                restoreFullscreen(window: window, app: app, pid: pid, displayID: displayID, request: request, retry: false)
+            }
+            return
+        }
+        finish(request)
+        fputs("[nested-rdp-display] fullscreen layout refreshed display=\(displayID) restored=\(ok)\n", stderr)
     }
 
     private func awaitWindow(_ window: AXUIElement, app: AXUIElement, pid: pid_t,

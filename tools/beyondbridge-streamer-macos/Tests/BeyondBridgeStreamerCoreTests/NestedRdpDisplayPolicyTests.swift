@@ -2,6 +2,13 @@ import XCTest
 @testable import BeyondBridgeStreamerCore
 
 final class NestedRdpDisplayPolicyTests: XCTestCase {
+    func testOldInnerWindowStillMatchesNarrowOuterDisplay() {
+        let inner = CGRect(x: 0, y: 0, width: 2480, height: 2200)
+        let outer = CGRect(x: 0, y: 0, width: 1172, height: 2748)
+        XCTAssertTrue(NestedRdpDisplayPolicy.overlapsTarget(inner, outer))
+        XCTAssertFalse(NestedRdpDisplayPolicy.overlapsTarget(inner.offsetBy(dx: 1100, dy: 0), outer))
+    }
+
     private func spec(_ width: Int, _ height: Int, fps: Int = 60) -> VirtualDisplaySpec {
         VirtualDisplaySpec(streamWidth: width, streamHeight: height, logicalWidth: width,
                            logicalHeight: height, hiDPI: false, fps: fps)
@@ -9,6 +16,9 @@ final class NestedRdpDisplayPolicyTests: XCTestCase {
 
     func testEveryFoldAndUnfoldRefreshesAnExistingManagedDesktop() {
         let inner = spec(2480, 2200), outer = spec(1172, 2748)
+        XCTAssertTrue(NestedRdpDisplayPolicy.enteringOuterScreen(previous: inner, next: outer))
+        XCTAssertFalse(NestedRdpDisplayPolicy.enteringOuterScreen(previous: outer, next: inner))
+        XCTAssertFalse(NestedRdpDisplayPolicy.enteringOuterScreen(previous: outer, next: outer))
         for (old, new) in [(inner, outer), (outer, inner), (inner, outer)] {
             XCTAssertTrue(NestedRdpDisplayPolicy.needsRefresh(previous: old, next: new,
                 newlyCreated: false, extendDisplay: false, manageWindows: true))
