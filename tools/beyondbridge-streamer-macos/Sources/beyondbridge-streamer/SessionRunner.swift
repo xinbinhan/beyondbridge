@@ -167,6 +167,7 @@ final class StreamServerRuntime {
         localDesktop.start()
         defer { localDesktop.stop(); desktopManager.deactivate(permanently: true) }
         while !shutdownFlag() {
+            desktopManager.resumePendingFullscreen()
             if retainedDesktop && localDesktop.shouldRestore {
                 desktopManager.deactivate(permanently: true)
                 desktopManager = MacVirtualDisplayManager()
@@ -1043,6 +1044,7 @@ final class StreamServerRuntime {
                     if self.sessionMode == .loginWindow { continue }
                     guard SessionState.current(mode: self.sessionMode).isLockedOrPreLogin else {
                         unlockManager.observeUnlockedDesktop()
+                        state.vddManager.resumePendingFullscreen()
                         continue
                     }
                     if !body.isEmpty {
@@ -1076,7 +1078,10 @@ final class StreamServerRuntime {
                 case MsgType.lockStateRequest.rawValue:
                     if body.count == 8 {
                         let locked = SessionState.current(mode: self.sessionMode).isLockedOrPreLogin
-                        if !locked { unlockManager.observeUnlockedDesktop() }
+                        if !locked {
+                            unlockManager.observeUnlockedDesktop()
+                            state.vddManager.resumePendingFullscreen()
+                        }
                         var response = body
                         response.append(self.sessionMode == .loginWindow ? 2 : locked ? 1 : 0)
                         _ = sendPacket(MsgType.lockStateResult.rawValue, response)
@@ -1203,6 +1208,7 @@ final class StreamServerRuntime {
                 lastLockCheckNs = nowNs
                 if !SessionState.current(mode: self.sessionMode).isLockedOrPreLogin {
                     unlockManager.observeUnlockedDesktop()
+                    state.vddManager.resumePendingFullscreen()
                 }
                 if curCfg.redirectAudio && self.sessionMode != .loginWindow && !startedLocked && !usingFallback {
                     audioMuteGuard.syncActiveEndpoints()

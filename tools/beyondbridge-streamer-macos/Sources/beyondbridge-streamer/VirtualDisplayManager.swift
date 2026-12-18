@@ -978,6 +978,10 @@ final class MacVirtualDisplayManager {
         }
     }
 
+    func resumePendingFullscreen() {
+        nestedRdpDisplayRefresh.resumePendingFullscreen()
+    }
+
     func suspendForReconnect() {
         nestedRdpDisplayRefresh.cancel()
         removeTopologyObserver()
