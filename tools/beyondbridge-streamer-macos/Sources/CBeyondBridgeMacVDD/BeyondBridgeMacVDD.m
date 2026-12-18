@@ -2,6 +2,7 @@
 
 #import <AppKit/AppKit.h>
 #import <math.h>
+#import <stdio.h>
 #import <objc/runtime.h>
 
 @protocol BeyondBridgeCGVirtualDisplayDescProto <NSObject>
@@ -36,6 +37,15 @@
 @end
 
 @implementation BeyondBridgeMacVDDModeSnapshot
+- (BOOL)matchesLogicalWidth:(NSUInteger)width height:(NSUInteger)height hiDPI:(BOOL)hiDPI {
+    NSUInteger factor = hiDPI ? 2U : 1U;
+    return self.displayID != 0 && width > 0 && height > 0
+        && self.logicalWidth == width && self.logicalHeight == height
+        && self.pixelWidth == width * factor && self.pixelHeight == height * factor
+        && fabs(self.boundsPts.size.width - (double)width) < 0.5
+        && fabs(self.boundsPts.size.height - (double)height) < 0.5;
+}
+
 - (instancetype)initWithDisplayID:(CGDirectDisplayID)displayID
                         boundsPts:(CGRect)boundsPts
                      logicalWidth:(NSUInteger)logicalWidth
@@ -196,70 +206,88 @@
         return NO;
     }
 
-    // Pump runloop briefly until WindowServer exposes the newly configured mode table.
-    CFArrayRef modes = NULL;
+    // applySettings exposes modes asynchronously. Never choose a merely nearby
+    // mode or declare success before both the mode and desktop point bounds agree.
+    NSUInteger targetPixW = hiDPI ? (NSUInteger)logicalWidth * 2U : logicalWidth;
+    NSUInteger targetPixH = hiDPI ? (NSUInteger)logicalHeight * 2U : logicalHeight;
     NSDictionary *opts = @{ (__bridge NSString *)kCGDisplayShowDuplicateLowResolutionModes: @YES };
-    for (int attempt = 0; attempt < 25; attempt++) {
-        CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.04, false);
-        if (modes) {
-            CFRelease(modes);
-            modes = NULL;
-        }
-        modes = CGDisplayCopyAllDisplayModes(did, (__bridge CFDictionaryRef)opts);
-        if (modes && CFArrayGetCount(modes) > 0 && CGDisplayIsActive(did)) {
-            break;
-        }
-    }
-
-    if (modes && CFArrayGetCount(modes) > 0) {
+    if (outSnapshot) *outSnapshot = nil;
+    for (int retry = 0; retry < 3; retry++) {
         CGDisplayModeRef best = NULL;
-        double bestScore = 1e18;
-        NSUInteger targetPixW = hiDPI ? (NSUInteger)logicalWidth * 2U : (NSUInteger)logicalWidth;
-        NSUInteger targetPixH = hiDPI ? (NSUInteger)logicalHeight * 2U : (NSUInteger)logicalHeight;
-
-        CFIndex count = CFArrayGetCount(modes);
-        for (CFIndex idx = 0; idx < count; idx++) {
-            CGDisplayModeRef m = (CGDisplayModeRef)CFArrayGetValueAtIndex(modes, idx);
-            size_t mw = CGDisplayModeGetWidth(m);
-            size_t mh = CGDisplayModeGetHeight(m);
-            size_t pw = CGDisplayModeGetPixelWidth(m);
-            size_t ph = CGDisplayModeGetPixelHeight(m);
-            double mrr = CGDisplayModeGetRefreshRate(m);
-
-            double score = fabs((double)mw - (double)logicalWidth) * 100.0
-                         + fabs((double)mh - (double)logicalHeight) * 100.0
-                         + fabs((double)pw - (double)targetPixW) * 10.0
-                         + fabs((double)ph - (double)targetPixH) * 10.0
-                         + fabs(mrr - safeFPS);
-            if (mw == logicalWidth && mh == logicalHeight) {
-                if (pw == targetPixW && ph == targetPixH) {
-                    score -= 1000.0;
-                } else if (hiDPI && pw > mw && ph > mh) {
-                    score -= 500.0;
+        for (int poll = 0; poll < 25 && !best; poll++) {
+            CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.04, false);
+            CFArrayRef modes = CGDisplayCopyAllDisplayModes(did, (__bridge CFDictionaryRef)opts);
+            double bestRefreshDelta = INFINITY;
+            if (modes && CGDisplayIsActive(did)) {
+                for (CFIndex idx = 0; idx < CFArrayGetCount(modes); idx++) {
+                    CGDisplayModeRef mode = (CGDisplayModeRef)CFArrayGetValueAtIndex(modes, idx);
+                    if (CGDisplayModeGetWidth(mode) != logicalWidth
+                        || CGDisplayModeGetHeight(mode) != logicalHeight
+                        || CGDisplayModeGetPixelWidth(mode) != targetPixW
+                        || CGDisplayModeGetPixelHeight(mode) != targetPixH) continue;
+                    double delta = fabs(CGDisplayModeGetRefreshRate(mode) - safeFPS);
+                    if (!best || delta < bestRefreshDelta) {
+                        if (best) CFRelease(best);
+                        best = (CGDisplayModeRef)CFRetain(mode);
+                        bestRefreshDelta = delta;
+                    }
                 }
             }
-            if (score < bestScore) {
-                bestScore = score;
-                best = m;
-            }
+            if (modes) CFRelease(modes);
         }
-        if (best) {
+        if (!best) {
+            fprintf(stderr, "[display-mode] virtual mode table not ready display=%u logical=%ux%u retry=%d\n",
+                    did, logicalWidth, logicalHeight, retry + 1);
+            continue;
+        }
+        BOOL alreadyMatches = [[self currentSnapshot] matchesLogicalWidth:logicalWidth height:logicalHeight hiDPI:hiDPI];
+        CGError result = kCGErrorSuccess;
+        if (!alreadyMatches) {
             CGDisplayConfigRef cfg = NULL;
-            if (CGBeginDisplayConfiguration(&cfg) == kCGErrorSuccess && cfg) {
-                CGConfigureDisplayWithDisplayMode(cfg, did, best, NULL);
-                CGCompleteDisplayConfiguration(cfg, kCGConfigureForSession);
+            result = CGBeginDisplayConfiguration(&cfg);
+            if (result == kCGErrorSuccess && cfg) {
+                result = CGConfigureDisplayWithDisplayMode(cfg, did, best, NULL);
+                if (result == kCGErrorSuccess) {
+                    result = CGCompleteDisplayConfiguration(cfg, kCGConfigureForSession);
+                } else {
+                    CGCancelDisplayConfiguration(cfg);
+                }
+            } else if (result == kCGErrorSuccess) {
+                result = kCGErrorFailure;
             }
-            CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.08, false);
         }
+        CFRelease(best);
+        if (result != kCGErrorSuccess) {
+            fprintf(stderr, "[display-mode] virtual mode commit failed display=%u error=%d retry=%d\n",
+                    did, result, retry + 1);
+            continue;
+        }
+        int stableSamples = 0;
+        for (int poll = 0; poll < 25; poll++) {
+            CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.04, false);
+            BeyondBridgeMacVDDModeSnapshot *snapshot = [self currentSnapshot];
+            if ([snapshot matchesLogicalWidth:logicalWidth height:logicalHeight hiDPI:hiDPI]) {
+                if (++stableSamples >= 3) {
+                    if (outSnapshot) *outSnapshot = snapshot;
+                    fprintf(stdout, "[display-mode] virtual mode verified display=%u logical=%ux%u backing=%lux%lu bounds=%.0fx%.0f retry=%d\n",
+                            did, logicalWidth, logicalHeight,
+                            (unsigned long)snapshot.pixelWidth, (unsigned long)snapshot.pixelHeight,
+                            snapshot.boundsPts.size.width, snapshot.boundsPts.size.height, retry + 1);
+                    fflush(stdout);
+                    return YES;
+                }
+            } else {
+                stableSamples = 0;
+            }
+        }
+        BeyondBridgeMacVDDModeSnapshot *observed = [self currentSnapshot];
+        fprintf(stderr, "[display-mode] virtual mode unsettled display=%u requested=%ux%u actual=%lux%lu bounds=%.0fx%.0f retry=%d\n",
+                did, logicalWidth, logicalHeight,
+                (unsigned long)observed.logicalWidth, (unsigned long)observed.logicalHeight,
+                observed.boundsPts.size.width, observed.boundsPts.size.height, retry + 1);
     }
-    if (modes) {
-        CFRelease(modes);
-    }
-
-    if (outSnapshot) {
-        *outSnapshot = [self currentSnapshot];
-    }
-    return YES;
+    fflush(stderr);
+    return NO;
 }
 
 - (nullable BeyondBridgeMacVDDModeSnapshot *)currentSnapshot {

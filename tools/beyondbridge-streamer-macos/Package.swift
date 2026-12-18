@@ -105,7 +105,7 @@ let package = Package(
         ),
         .testTarget(
             name: "BeyondBridgeStreamerCoreTests",
-            dependencies: ["BeyondBridgeStreamerCore"]
+            dependencies: ["BeyondBridgeStreamerCore", "CBeyondBridgeMacVDD"]
         ),
         .testTarget(
             name: "BeyondBridgeStreamerEncoderTests",

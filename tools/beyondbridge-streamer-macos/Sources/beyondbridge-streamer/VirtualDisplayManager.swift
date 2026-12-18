@@ -708,7 +708,26 @@ final class MacVirtualDisplayManager {
             }
         }
 
-        let finalBounds = CGDisplayBounds(did)
+        // Promoting a freshly created display to primary can make WindowServer
+        // choose its low-DPI mode again. Verify after topology changes as well.
+        if activeBridge.currentSnapshot()?.matches(
+            logicalWidth: UInt(spec.logicalWidth), height: UInt(spec.logicalHeight), hiDPI: spec.hiDPI
+        ) != true {
+            fputs("[display-mode] virtual topology changed desktop scale; reapplying display=\(did) logical=\(spec.logicalWidth)x\(spec.logicalHeight)\n", stderr)
+            snapshot = nil
+            guard activeBridge.applyLogicalWidth(
+                UInt32(spec.logicalWidth), logicalHeight: UInt32(spec.logicalHeight),
+                refreshRate: Double(spec.fps), hiDPI: spec.hiDPI, outSnapshot: &snapshot
+            ) else {
+                fputs("[vdd] ❌ virtual desktop mode did not settle after topology update; not reporting activation success\n", stderr)
+                fflush(stderr)
+                return nil
+            }
+        }
+        guard let finalSnapshot = activeBridge.currentSnapshot(), finalSnapshot.matches(
+            logicalWidth: UInt(spec.logicalWidth), height: UInt(spec.logicalHeight), hiDPI: spec.hiDPI
+        ) else { return nil }
+        let finalBounds = finalSnapshot.boundsPts
         let privacyGate = Self.canEngagePrivacyCurtain(
             requestedPrivacy: privacyScreen,
             extendDisplay: extendDisplay,

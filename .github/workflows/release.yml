@@ -401,11 +401,15 @@ jobs:
     name: macOS ${{ matrix.arch }} (${{ needs.prepare.outputs.tag }})
     needs: prepare
     if: needs.prepare.outputs.component == 'all' || needs.prepare.outputs.component == 'desktop' || needs.prepare.outputs.component == 'darwin'
-    runs-on: macos-15
+    runs-on: ${{ matrix.runner }}
     strategy:
       fail-fast: false
       matrix:
-        arch: [arm64, amd64]
+        include:
+          - arch: arm64
+            runner: macos-15
+          - arch: amd64
+            runner: macos-26-intel
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4

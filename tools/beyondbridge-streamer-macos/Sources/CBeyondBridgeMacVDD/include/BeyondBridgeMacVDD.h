@@ -15,6 +15,15 @@ NS_ASSUME_NONNULL_BEGIN
 @property (nonatomic, readonly) NSUInteger pixelWidth;
 @property (nonatomic, readonly) NSUInteger pixelHeight;
 @property (nonatomic, readonly) double refreshRate;
+- (instancetype)initWithDisplayID:(CGDirectDisplayID)displayID
+                       boundsPts:(CGRect)boundsPts
+                    logicalWidth:(NSUInteger)logicalWidth
+                   logicalHeight:(NSUInteger)logicalHeight
+                      pixelWidth:(NSUInteger)pixelWidth
+                     pixelHeight:(NSUInteger)pixelHeight
+                     refreshRate:(double)refreshRate;
+- (BOOL)matchesLogicalWidth:(NSUInteger)width height:(NSUInteger)height hiDPI:(BOOL)hiDPI
+    NS_SWIFT_NAME(matches(logicalWidth:height:hiDPI:));
 @end
 
 /// Saved origin for restoring physical displays when a virtual display session ends.
