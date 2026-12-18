@@ -316,6 +316,7 @@ class RemoteSessionActivity : ComponentActivity() {
   private var pendingBridgeDismiss = false
   private var debugNetemReceiver: BroadcastReceiver? = null
   private val renderedTransitionSnapshotIdState = mutableLongStateOf(0L)
+  private val screenPickerVisible = mutableStateOf(false)
   private val mainHandler = Handler(Looper.getMainLooper())
   private var viewerViewportWidth = 0
   private var viewerViewportHeight = 0
@@ -541,6 +542,26 @@ class RemoteSessionActivity : ComponentActivity() {
         val fullscreenTransitionSnapshot by RemoteSessionCoordinator.fullscreenTransitionSnapshot.collectAsState()
         val pausedSessionBackdrop by RemoteSessionCoordinator.pausedSessionBackdrop.collectAsState()
         val renderedTransitionSnapshotId by renderedTransitionSnapshotIdState
+        val screenPicker by engine.screenPickerState.collectAsStateWithLifecycle()
+        LaunchedEffect(screenPicker.selected) {
+          if (screenPicker.selected) {
+            screenPickerVisible.value = false
+            engine.dismissScreenPicker()
+          }
+        }
+        if (screenPickerVisible.value) {
+          MacScreenPickerDialog(
+            state = screenPicker,
+            onDismiss = { screenPickerVisible.value = false; engine.dismissScreenPicker() },
+            onRefresh = { engine.requestScreenPicker() },
+            onSelect = { display, space -> if (!isEffectiveViewOnly()) engine.selectScreenTarget(display, space) },
+            onNext = {
+              screenPickerVisible.value = false
+              engine.dismissScreenPicker()
+              if (!isEffectiveViewOnly()) engine.switchRemoteSpace()
+            },
+          )
+        }
         val softKeyboardActive by softKeyboardActiveState
         val heldModifiers by heldModifiersState
         val imeComposingText by imeComposingTextState
@@ -865,15 +886,14 @@ class RemoteSessionActivity : ComponentActivity() {
           onSendCtrlAltDel = { if (!isEffectiveViewOnly()) engine.sendCtrlAltDel() },
           onSwitchRemoteSpace = {
             if (!isEffectiveViewOnly() && currentProfile.isMacOsHost && !session.isExtendMode) {
-              applyProfileSettings(currentProfile.copy(useVirtualDisplay = currentProfile.privacyScreen), false)
-              engine.switchRemoteSpace()
-              Toast.makeText(this, "正在切换 Mac 显示器 / 桌面", Toast.LENGTH_SHORT).show()
+              screenPickerVisible.value = true
+              engine.requestScreenPicker()
             }
           },
           onSwitchRemoteDisplay = {
             if (!isEffectiveViewOnly() && !session.isExtendMode && currentProfile.isMacOsHost) {
-              applyProfileSettings(currentProfile.copy(useVirtualDisplay = currentProfile.privacyScreen), false)
-              engine.switchRemoteDisplay()
+              screenPickerVisible.value = true
+              engine.requestScreenPicker()
             }
           },
           onSyncClipboard = {
@@ -2937,7 +2957,8 @@ private fun RemoteSessionScreen(
                       ) {
                         if (profile.isMacOsHost) {
                           PanelActionChip(label = "同步剪贴板", onClick = onSyncClipboard, modifier = Modifier.weight(1f))
-                          PanelActionChip(label = "切换屏幕", enabled = !viewOnly && !extendState.enabled, onClick = onSwitchRemoteSpace, modifier = Modifier.weight(1f))
+                          PanelActionChip(label = "切换屏幕", enabled = !viewOnly && !extendState.enabled,
+                            onClick = { toolbarExpanded = false; onSwitchRemoteSpace() }, modifier = Modifier.weight(1f))
                         } else {
                           PanelActionChip(label = "Ctrl+Alt+Del", enabled = !viewOnly, onClick = onSendCtrlAltDel, modifier = Modifier.weight(1.25f))
                           PanelActionChip(label = "同步剪贴板", onClick = onSyncClipboard, modifier = Modifier.weight(1.05f))

@@ -26,6 +26,10 @@ class SwitchableRdpEngine(
 
   private val _sessionState = MutableStateFlow<RdpSessionState>(RdpSessionState.Idle)
   override val sessionState: StateFlow<RdpSessionState> = _sessionState.asStateFlow()
+  internal val screenPickerState get() = directStreamEngine.screenPickerState
+  fun requestScreenPicker() = directStreamEngine.requestScreenPicker()
+  fun selectScreenTarget(displayId: Long, spaceId: String) = directStreamEngine.requestScreenPicker(displayId, spaceId)
+  fun dismissScreenPicker() = directStreamEngine.dismissScreenPicker()
 
   private val _connectionStats = MutableStateFlow(ConnectionStats())
   override val connectionStats: StateFlow<ConnectionStats> = _connectionStats.asStateFlow()

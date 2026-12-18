@@ -42,6 +42,9 @@ private final class ActiveSessionContext {
     var audioEncoder: AudioStreamEncoder?
     var activeGeometry: DisplayGeometryInfo?
     var selectedPhysicalDisplayID: CGDirectDisplayID?
+    var pickerCaptureDisplayID: CGDirectDisplayID?
+    var pendingScreenSelection: ScreenPickerRequest?
+    var screenSelectionInFlight = false
     var preloginDisplay = PreloginDisplaySelection.adaptive
     var captureStartedAtNs: UInt64 = 0
     var switchPhysicalDisplayRequested = false
@@ -286,6 +289,7 @@ final class StreamServerRuntime {
             state.lock.lock()
             if !state.cfg.extendDisplay && !state.stopSession {
                 state.selectedPhysicalDisplayID = target
+                state.pickerCaptureDisplayID = target
                 state.cfg.useVirtualDisplay = state.cfg.privacyScreen
                 state.switchPhysicalDisplayRequested = false
                 state.switchSpaceAfterCapture = false
@@ -303,6 +307,20 @@ final class StreamServerRuntime {
             defer { state.sendLock.unlock() }
             return SocketIO.sendExact(fd: clientFD, data: framed)
         }
+        let screenPicker = ScreenPickerCatalog()
+        defer { screenPicker.cancel() }
+        let sendPicker: (Data) -> Void = { data in
+            if !state.shouldStop(globalShutdown: self.shutdownFlag) {
+                _ = sendPacket(MsgType.screenPickerResult.rawValue, data)
+            }
+        }
+        func finishScreenSelection(_ request: ScreenPickerRequest, _ geometry: DisplayGeometryInfo) {
+            spaceSwitcher.select(spaceID: UInt64(request.spaceId ?? "0") ?? 0, geometry: geometry) { success in
+                state.lock.lock(); state.screenSelectionInFlight = false; state.lock.unlock()
+                sendPicker(ScreenPickerCatalog.response(requestId: request.requestId,
+                    error: success ? nil : "桌面已变化或系统未确认切换，请刷新后重试", selected: success))
+            }
+        }
 
         func startMedia(_ curCfg: StreamSessionConfig) -> Bool {
             state.lock.lock()
@@ -312,6 +330,9 @@ final class StreamServerRuntime {
             let preloginDisplay = state.preloginDisplay
             let advanceDisplay = state.switchPhysicalDisplayRequested
             let previousDisplayID = advanceDisplay ? state.activeGeometry?.displayID : state.selectedPhysicalDisplayID
+            let pickerPhysical = state.pickerCaptureDisplayID.flatMap { id -> CGDirectDisplayID? in
+                CGDisplayIsActive(id) != 0 && CGDisplayVendorNumber(id) != DisplayTopologyPolicy.virtualVendorID ? id : nil
+            }
             state.switchPhysicalDisplayRequested = false
             state.lock.unlock()
             state.teardownMedia()
@@ -337,6 +358,7 @@ final class StreamServerRuntime {
                 var wantVirtual = !deferVirtualForLock && MacScreenCyclePolicy.wantsVirtualCapture(
                     useVirtual: curCfg.useVirtualDisplay, privacy: curCfg.privacyScreen,
                     extend: curCfg.extendDisplay, hasPhysical: !physDisplays.isEmpty)
+                if pickerPhysical != nil && !lockedOrPreLogin && !curCfg.extendDisplay { wantVirtual = false }
                 let physicalPrivacy = curCfg.privacyScreen && !curCfg.extendDisplay && !physDisplays.isEmpty
                     && !lockedOrPreLogin && self.sessionMode != .loginWindow
                 if physicalPrivacy { state.physicalCurtain.updatePhysical(enabled: true, excludingDisplayID: currentVirtualID) }
@@ -384,11 +406,11 @@ final class StreamServerRuntime {
                 if !wantVirtual {
                     // With physical privacy active, an inactive VDD must not stop the shared
                     // input guard during capture reinitialization or display-mode changes.
-                    if !physicalPrivacy || state.vddManager.currentDisplayID != 0 {
+                    if pickerPhysical == nil && (!physicalPrivacy || state.vddManager.currentDisplayID != 0) {
                         state.vddManager.deactivate()
                     }
                     let physicalIDs = MacVirtualDisplayManager.activePhysicalDisplayIDs()
-                    targetDisplayID = DisplayMath.resolvePhysicalDisplay(
+                    targetDisplayID = pickerPhysical ?? DisplayMath.resolvePhysicalDisplay(
                         displayIDs: physicalIDs, currentID: previousDisplayID,
                         mainID: CGMainDisplayID(), advance: advanceDisplay
                     )
@@ -509,10 +531,12 @@ final class StreamServerRuntime {
                 }
 
                 if !wantVirtual, !lockedOrPreLogin, self.sessionMode != .loginWindow, let targetDisplayID {
-                    try state.physicalModes.apply(displayID: targetDisplayID,
-                        requestedWidth: curCfg.requestedWidth, requestedHeight: curCfg.requestedHeight,
-                        scalePercent: curCfg.streamScalePercent,
-                        privacyCurtain: physicalPrivacy ? state.physicalCurtain : nil)
+                    if pickerPhysical == nil {
+                        try state.physicalModes.apply(displayID: targetDisplayID,
+                            requestedWidth: curCfg.requestedWidth, requestedHeight: curCfg.requestedHeight,
+                            scalePercent: curCfg.streamScalePercent,
+                            privacyCurtain: physicalPrivacy ? state.physicalCurtain : nil)
+                    }
                     let bounds = CGDisplayBounds(targetDisplayID)
                     expectedLogicalW = Int(bounds.width.rounded())
                     expectedLogicalH = Int(bounds.height.rounded())
@@ -647,8 +671,11 @@ final class StreamServerRuntime {
                     state.switchSpaceAfterCapture = false
                     let firstSpace = state.firstSpaceAfterCapture
                     state.firstSpaceAfterCapture = false
+                    let selection = state.pendingScreenSelection
+                    state.pendingScreenSelection = nil
                     state.lock.unlock()
-                    if firstSpace { spaceSwitcher.first(geometry: geom) }
+                    if let selection { finishScreenSelection(selection, geom) }
+                    else if firstSpace { spaceSwitcher.first(geometry: geom) }
                     else if switchSpace { spaceSwitcher.next(geometry: geom) }
 
                     fputs("[session] ScreenCaptureKit started: display=\(geom.pixelWidth)x\(geom.pixelHeight) stream=\(geom.streamWidth)x\(geom.streamHeight) @\(curCfg.fps)fps hevc=\(curCfg.preferHEVC) audio=\(curCfg.redirectAudio && self.sessionMode != .loginWindow) lockedOrPreLogin=\(lockedOrPreLogin)\n", stdout)
@@ -755,6 +782,47 @@ final class StreamServerRuntime {
                     MsgType.textInput.rawValue].contains(msgType) { continue }
 
                 switch msgType {
+                case MsgType.screenPickerRequest.rawValue:
+                    guard let request = ScreenPickerRequest.decode(body) else { continue }
+                    if self.sessionMode == .loginWindow || SessionState.current(mode: self.sessionMode).isLockedOrPreLogin || isExtendedSession {
+                        sendPicker(ScreenPickerCatalog.response(requestId: request.requestId, error: "登录桌面后才能选择屏幕"))
+                        continue
+                    }
+                    if request.action == "list" {
+                        state.lock.lock(); let privacy = state.cfg.privacyScreen; state.lock.unlock()
+                        screenPicker.list(requestId: request.requestId, currentDisplay: geom?.displayID ?? 0,
+                            virtualDisplay: state.vddManager.currentDisplayID,
+                            privacy: privacy, choices: { spaceSwitcher.choices(displayID: $0) }, send: sendPicker)
+                    } else if let display = request.displayId {
+                        let choices = spaceSwitcher.choices(displayID: display)
+                        let space = UInt64(request.spaceId ?? "0") ?? 0
+                        guard CGDisplayIsActive(display) != 0,
+                              CGDisplayVendorNumber(display) != DisplayTopologyPolicy.virtualVendorID || display == state.vddManager.currentDisplayID,
+                              space == 0 || choices.contains(where: { $0.id == space }) else {
+                            sendPicker(ScreenPickerCatalog.response(requestId: request.requestId, error: "该屏幕或桌面已失效，请刷新列表"))
+                            continue
+                        }
+                        state.lock.lock()
+                        if state.screenSelectionInFlight {
+                            state.lock.unlock()
+                            sendPicker(ScreenPickerCatalog.response(requestId: request.requestId, error: "正在切换屏幕，请稍候"))
+                            continue
+                        }
+                        state.screenSelectionInFlight = true
+                        state.pickerCaptureDisplayID = CGDisplayVendorNumber(display) == DisplayTopologyPolicy.virtualVendorID ? nil : display
+                        if geom?.displayID == display {
+                            state.lock.unlock()
+                            if let geom { finishScreenSelection(request, geom) }
+                        } else {
+                            state.pendingScreenSelection = request
+                            state.switchPhysicalDisplayRequested = false
+                            state.firstSpaceAfterCapture = false
+                            state.switchSpaceAfterCapture = false
+                            state.configDirty = true
+                            state.forceIDR = true
+                            state.lock.unlock()
+                        }
+                    }
                 case MsgType.hello.rawValue, MsgType.setVideoConfig.rawValue:
                     state.lock.lock()
                     let delta = state.cfg.applyVideoConfigPayload(body)

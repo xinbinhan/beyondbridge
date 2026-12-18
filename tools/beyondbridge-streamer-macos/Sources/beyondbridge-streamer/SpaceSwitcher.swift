@@ -10,6 +10,7 @@ final class SpaceSwitcher {
     private struct Snapshot {
         let ids: [UInt64]
         let current: UInt64
+        let kinds: [UInt64: Int]
     }
 
     private let queue = DispatchQueue(label: "com.beyondbridge.streamer.spaces", qos: .userInitiated)
@@ -85,21 +86,22 @@ final class SpaceSwitcher {
         }
     }
 
-    private func move(steps: [Int], geometry: DisplayGeometryInfo) {
+    @discardableResult
+    private func move(steps: [Int], geometry: DisplayGeometryInfo) -> Bool {
         for direction in steps {
             guard !isCancelled, let before = snapshot(displayID: geometry.displayID),
-                  let index = before.ids.firstIndex(of: before.current) else { return }
+                  let index = before.ids.firstIndex(of: before.current) else { return false }
             let targetIndex = index + direction
-            guard before.ids.indices.contains(targetIndex) else { return }
+            guard before.ids.indices.contains(targetIndex) else { return false }
             let target = before.ids[targetIndex]
             guard input.sendSpaceShortcut(direction: direction) else {
                 fputs("[spaces] 无法创建硬件键盘事件\n", stderr)
-                return
+                return false
             }
             var arrived = false
             // Wait for each native animation before issuing the next step of a wrap.
             for _ in 0..<60 {
-                guard !isCancelled else { return }
+                guard !isCancelled else { return false }
                 Thread.sleep(forTimeInterval: 0.05)
                 if snapshot(displayID: geometry.displayID)?.current == target {
                     arrived = true
@@ -109,10 +111,40 @@ final class SpaceSwitcher {
             }
             guard arrived else {
                 fputs("[spaces] 未确认桌面切换，请检查 Mission Control 的 Control+左右方向键快捷键\n", stderr)
-                return
+                return false
             }
         }
         fputs("[spaces] 桌面/全屏空间切换完成 display=\(geometry.displayID)\n", stderr)
+        return true
+    }
+
+    func choices(displayID: UInt32) -> [MacSpaceChoice] {
+        guard let snapshot = snapshot(displayID: displayID) else { return [] }
+        var desktop = 0
+        var fullscreen = 0
+        return snapshot.ids.map { id in
+            let full = snapshot.kinds[id] == 4
+            if full { fullscreen += 1 } else { desktop += 1 }
+            return MacSpaceChoice(id: id, title: full ? "全屏应用 \(fullscreen)" : "桌面 \(desktop)",
+                                  kind: full ? "fullscreen" : "desktop", active: id == snapshot.current)
+        }
+    }
+
+    func select(spaceID: UInt64, geometry: DisplayGeometryInfo, completion: @escaping (Bool) -> Void) {
+        lock.lock()
+        guard !cancelled, !pending else { lock.unlock(); completion(false); return }
+        pending = true
+        lock.unlock()
+        queue.async { [self] in
+            defer { lock.lock(); pending = false; lock.unlock() }
+            guard !isCancelled else { completion(false); return }
+            if spaceID == 0 { completion(true); return }
+            guard let current = snapshot(displayID: geometry.displayID),
+                  let steps = MacScreenCyclePolicy.selectionSteps(spaceIDs: current.ids, current: current.current, target: spaceID)
+                else { completion(false); return }
+            input.injectMouseMove(geometry: geometry, x: UInt16(geometry.streamWidth / 2), y: UInt16(geometry.streamHeight / 2))
+            completion(move(steps: steps, geometry: geometry))
+        }
     }
 
     private func snapshot(displayID: CGDirectDisplayID) -> Snapshot? {
@@ -139,7 +171,11 @@ final class SpaceSwitcher {
             return (space["ManagedSpaceID"] as? NSNumber)?.uint64Value
                 ?? (space["id64"] as? NSNumber)?.uint64Value
         }
-        return Snapshot(ids: ids, current: currentID)
+        let kinds = Dictionary(spaces.compactMap { space -> (UInt64, Int)? in
+            guard let id = (space["ManagedSpaceID"] as? NSNumber)?.uint64Value ?? (space["id64"] as? NSNumber)?.uint64Value else { return nil }
+            return (id, (space["type"] as? NSNumber)?.intValue ?? 0)
+        }, uniquingKeysWith: { first, _ in first })
+        return Snapshot(ids: ids, current: currentID, kinds: kinds)
     }
 
     deinit { if let skyLight { dlclose(skyLight) } }

@@ -25,6 +25,8 @@ object DirectStreamProtocol {
   const val MSG_HOST_UPDATING = 0x09
   const val MSG_EXTEND_CONTROL = 0x0A
   const val MSG_SESSION_ENDED = 0x0B
+  const val MSG_SCREEN_PICKER_RESULT = 0x0D
+  const val MSG_SCREEN_PICKER_REQUEST = 0x1D
 
   const val MSG_HELLO = 0x10
   const val MSG_SET_VIDEO_CONFIG = 0x11

@@ -78,6 +78,35 @@ class DirectStreamEngine(
 
   private val _sessionState = MutableStateFlow<RdpSessionState>(RdpSessionState.Idle)
   override val sessionState: StateFlow<RdpSessionState> = _sessionState.asStateFlow()
+  private val _screenPickerState = MutableStateFlow(ScreenPickerState())
+  internal val screenPickerState: StateFlow<ScreenPickerState> = _screenPickerState.asStateFlow()
+  private val screenPickerGeneration = AtomicLong(0)
+
+  fun requestScreenPicker(displayId: Long? = null, spaceId: String? = null) {
+    if (activeProfile?.isMacOsHost != true || extendDisplayEnabled || socket?.isConnected != true) {
+      _screenPickerState.value = ScreenPickerState(error = "请先连接 Mac 桌面")
+      return
+    }
+    val generation = screenPickerGeneration.incrementAndGet()
+    val id = "screen-$generation"
+    val oldGroups = _screenPickerState.value.groups
+    _screenPickerState.value = ScreenPickerState(requestId = id, loading = displayId == null,
+      selecting = displayId != null, groups = oldGroups)
+    val payload = ScreenPickerProtocol.request(id, displayId, spaceId)
+    sendExecutor.execute { sendPacketSync(DirectStreamProtocol.MSG_SCREEN_PICKER_REQUEST, payload) }
+    mainHandler.postDelayed({
+      val state = _screenPickerState.value
+      if (generation == screenPickerGeneration.get() && (state.loading || state.selecting)) {
+        _screenPickerState.value = state.copy(loading = false, selecting = false,
+          error = if (displayId == null) "Mac 未返回屏幕列表，请更新被控端或重试" else "未确认切换完成，请刷新查看当前位置")
+      }
+    }, if (displayId == null) 12_000L else 30_000L)
+  }
+
+  fun dismissScreenPicker() {
+    screenPickerGeneration.incrementAndGet()
+    _screenPickerState.value = ScreenPickerState()
+  }
 
   private val _connectionStats = MutableStateFlow(ConnectionStats())
   override val connectionStats: StateFlow<ConnectionStats> = _connectionStats.asStateFlow()
@@ -659,6 +688,8 @@ class DirectStreamEngine(
     socket = null
     outStream = null
     releaseDecoder()
+
+    dismissScreenPicker()
 
     if (stopTunnel) {
       val h = activeTunnelHandle
@@ -1447,6 +1478,17 @@ class DirectStreamEngine(
           lastRxPacketNs = pktNowNs
         }
         when (pkt.msgType) {
+          DirectStreamProtocol.MSG_SCREEN_PICKER_RESULT -> {
+            runCatching { ScreenPickerProtocol.parse(pkt.payload) }.onSuccess { response ->
+              val current = _screenPickerState.value
+              if (response.requestId == current.requestId) {
+                _screenPickerState.value = response.copy(groups = response.groups.ifEmpty { current.groups })
+              }
+            }.onFailure {
+              val current = _screenPickerState.value
+              _screenPickerState.value = current.copy(loading = false, selecting = false, error = "屏幕列表格式无效，请刷新重试")
+            }
+          }
           DirectStreamProtocol.MSG_VIDEO_INFO -> {
             val info = DirectStreamProtocol.parseVideoInfo(pkt.payload) ?: continue
             val isFirstVideoInfo = !videoInfoReceived

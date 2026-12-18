@@ -37,6 +37,47 @@ class ComputerKeyboardPanelTest {
   @Test fun browserBackButtonRequiresLongPressToMove() = verifyFloatingButton(FloatingSessionButton.BACK)
   @Test fun browserForwardButtonRequiresLongPressToMove() = verifyFloatingButton(FloatingSessionButton.FORWARD)
 
+  @Test fun screenPickerGroupsTargetsAndSelectsExactDisplayAndSpace() {
+    var landscape by mutableStateOf(false)
+    val selected = mutableListOf<Pair<Long, String>>()
+    val state = com.beyondbridge.remote.rdp.ScreenPickerState(groups = listOf(
+      com.beyondbridge.remote.rdp.ScreenPickerGroup(25, "内置显示器", listOf(
+        com.beyondbridge.remote.rdp.ScreenPickerItem("1", "桌面 1", "desktop", true),
+        com.beyondbridge.remote.rdp.ScreenPickerItem("2", "桌面 2", "desktop", false),
+      )),
+      com.beyondbridge.remote.rdp.ScreenPickerGroup(88, "外接显示器 1", listOf(
+        com.beyondbridge.remote.rdp.ScreenPickerItem("40", "全屏应用 1", "fullscreen", false),
+      )),
+    ))
+    rule.setContent {
+      val config = Configuration(LocalConfiguration.current).apply {
+        screenWidthDp = if (landscape) 760 else 360
+        screenHeightDp = if (landscape) 360 else 760
+      }
+      CompositionLocalProvider(LocalConfiguration provides config) {
+        BeyondBridgeRemoteTheme(themeMode = AppThemeMode.DARK) {
+          MacScreenPickerDialog(state, onDismiss = {}, onRefresh = {}, onSelect = { display, space -> selected.add(display to space) }, onNext = {})
+        }
+      }
+    }
+    rule.onNodeWithText("桌面 1 · 当前").assertIsDisplayed()
+    rule.onNodeWithText("桌面 2").performClick()
+    rule.runOnIdle { assertEquals(listOf(25L to "2"), selected) }
+    fun savePicker(name: String) {
+      val dir = File(InstrumentationRegistry.getInstrumentation().targetContext.getExternalFilesDir(null), "keyboard-previews").apply { mkdirs() }
+      val bmp = rule.onNodeWithTag("screen-picker-content").captureToImage().asAndroidBitmap()
+      File(dir, name).outputStream().use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
+    }
+    savePicker("screen-picker-portrait.png")
+    rule.runOnIdle { landscape = true }
+    rule.onNodeWithTag("screen-picker-grid").performScrollToIndex(4)
+    rule.onNodeWithText("全屏应用 1").performClick()
+    rule.runOnIdle { assertEquals(88L to "40", selected.last()) }
+    rule.onNodeWithText("刷新").assertIsDisplayed()
+    rule.onNodeWithText("关闭").assertIsDisplayed()
+    savePicker("screen-picker-landscape.png")
+  }
+
   @Test fun translucentButtonsKeepCircularHaloOnWhiteBackground() {
     val context = InstrumentationRegistry.getInstrumentation().targetContext
     val prefs = context.getSharedPreferences("white-orbs-test", android.content.Context.MODE_PRIVATE)
