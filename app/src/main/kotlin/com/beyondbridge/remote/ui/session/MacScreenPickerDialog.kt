@@ -93,7 +93,7 @@ internal fun MacScreenPickerDialog(
         Text(if (compact) "未预览的桌面也可按名称选择" else "非当前桌面显示最近预览；未获取过的桌面可直接按名称选择。", style = MaterialTheme.typography.labelSmall,
           color = MaterialTheme.colorScheme.onSurfaceVariant)
         TextButton(onClick = onNext, enabled = !state.selecting, modifier = Modifier.align(Alignment.End)) {
-          Text("下一桌面（兼容旧版）")
+          Text("下一桌面")
         }
       }
     }
