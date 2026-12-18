@@ -16,7 +16,7 @@ final class LocalDesktopTakeover {
     }
     func start() {
         DispatchQueue.main.async { [self] in
-            let mask = [CGEventType.keyDown, .leftMouseDown, .rightMouseDown, .scrollWheel]
+            let mask = [CGEventType.keyDown, .mouseMoved, .leftMouseDown, .rightMouseDown, .scrollWheel]
                 .reduce(CGEventMask(0)) { $0 | (CGEventMask(1) << $1.rawValue) }
             tap = CGEvent.tapCreate(tap: .cghidEventTap, place: .tailAppendEventTap,
                 options: .listenOnly, eventsOfInterest: mask, callback: { _, type, event, refcon in
@@ -44,10 +44,11 @@ final class LocalDesktopTakeover {
         return DispatchQueue.main.sync { self.tap != nil }
     }
     func stop() {
-        DispatchQueue.main.sync {
+        let work = {
             if let tap = self.tap { CFMachPortInvalidate(tap) }
             if let source = self.source { CFRunLoopRemoveSource(CFRunLoopGetMain(), source, .commonModes) }
             self.tap = nil; self.source = nil
         }
+        if Thread.isMainThread { work() } else { DispatchQueue.main.sync(execute: work) }
     }
 }
