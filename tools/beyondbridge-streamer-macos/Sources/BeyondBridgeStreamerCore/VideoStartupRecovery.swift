@@ -25,6 +25,10 @@ public struct VideoStartupRecovery {
         if generation == self.generation { startedAtNs = nil }
     }
 
+    public mutating func captureStarting(generation: UInt64, nowNs: UInt64) {
+        if generation == self.generation { startedAtNs = nowNs }
+    }
+
     public mutating func poll(nowNs: UInt64) -> Action {
         guard let start = startedAtNs, nowNs >= start, nowNs - start >= 3_000_000_000 else { return .none }
         startedAtNs = nil

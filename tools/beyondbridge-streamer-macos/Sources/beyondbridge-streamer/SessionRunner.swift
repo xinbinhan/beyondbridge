@@ -30,6 +30,7 @@ private final class ActiveSessionContext {
     var stopSession = false
     private var didTeardown = false
     var configDirty = false
+    var captureChanging = false
     var forceIDR = true
     var bitrateDirty = false
     var inputBlockDirty = false
@@ -329,6 +330,7 @@ final class StreamServerRuntime {
 
         func startMedia(_ curCfg: StreamSessionConfig) -> Bool {
             state.lock.lock()
+            state.captureChanging = true
             let encoderGeneration = state.videoStartupRecovery.begin(nowNs: DispatchTime.now().uptimeNanoseconds)
             let automaticUnlockPending = state.automaticUnlockPending
             let automaticUnlockFailed = state.automaticUnlockFailed
@@ -340,6 +342,7 @@ final class StreamServerRuntime {
             }
             state.switchPhysicalDisplayRequested = false
             state.lock.unlock()
+            defer { state.lock.lock(); state.captureChanging = false; state.lock.unlock() }
             state.teardownMedia()
             let sessSnap = SessionState.current(mode: self.sessionMode)
             let lockedOrPreLogin = sessSnap.isLockedOrPreLogin
@@ -558,6 +561,22 @@ final class StreamServerRuntime {
 
                 do {
                     CaptureAccessDiagnostics.log(mode: self.sessionMode, stage: "before-screen-capture")
+                    state.lock.lock()
+                    let latest = state.cfg
+                    let superseded = latest.requestedWidth != curCfg.requestedWidth || latest.requestedHeight != curCfg.requestedHeight
+                        || latest.streamScalePercent != curCfg.streamScalePercent || latest.fps != curCfg.fps
+                        || latest.useVirtualDisplay != curCfg.useVirtualDisplay || latest.privacyScreen != curCfg.privacyScreen
+                        || latest.extendDisplay != curCfg.extendDisplay || latest.preferHEVC != curCfg.preferHEVC
+                        || latest.redirectAudio != curCfg.redirectAudio
+                    if superseded {
+                        state.configDirty = true; state.forceIDR = true
+                        state.videoStartupRecovery.resetBudget()
+                    }
+                    state.lock.unlock()
+                    if superseded {
+                        fputs("[display-config] superseded capture skipped; applying latest viewer dimensions\n", stderr)
+                        return true
+                    }
                     let (scDisplay, geom) = try ScreenCapturer.queryDisplayGeometry(
                         targetDisplayID: targetDisplayID,
                         requestedW: curCfg.requestedWidth,
@@ -646,6 +665,9 @@ final class StreamServerRuntime {
                         aEnc?.close()
                         return false
                     }
+                    state.lock.lock()
+                    state.videoStartupRecovery.captureStarting(generation: encoderGeneration, nowNs: DispatchTime.now().uptimeNanoseconds)
+                    state.lock.unlock()
                     do { try cap.start() }
                     catch {
                         cap.stop()
@@ -780,7 +802,16 @@ final class StreamServerRuntime {
                 let curCap = state.capturer
                 let isExtendedSession = state.cfg.extendDisplay
                 let automaticTransition = state.automaticUnlockPending && state.startedWithFallbackCanvas
+                let captureChanging = state.captureChanging
                 state.lock.unlock()
+
+                // The viewer is retaining the old frame during layout adaptation.
+                // Don't apply clicks or scrolling against its obsolete geometry;
+                // button-up remains allowed so an existing drag cannot get stuck.
+                if captureChanging && ([MsgType.mouseMove.rawValue, MsgType.mouseScroll.rawValue].contains(msgType)
+                    || (msgType == MsgType.mouseButton.rawValue && body.count >= 2 && body[body.startIndex + 1] != 0)) {
+                    continue
+                }
 
                 if automaticTransition && [MsgType.keyEvent.rawValue, MsgType.mouseMove.rawValue,
                     MsgType.mouseButton.rawValue, MsgType.mouseScroll.rawValue, MsgType.touchInput.rawValue,
