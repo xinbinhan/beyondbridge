@@ -1,0 +1,78 @@
+name: Upload verified Android artifact to draft release
+on:
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: Successful release build run ID
+        required: true
+        type: string
+      expected_sha:
+        description: Full source commit SHA of that build
+        required: true
+        type: string
+      release_tag:
+        description: Existing draft Android release tag
+        required: true
+        type: string
+permissions:
+  contents: write
+  actions: read
+jobs:
+  upload:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      RUN_ID: ${{ inputs.run_id }}
+      EXPECTED_SHA: ${{ inputs.expected_sha }}
+      RELEASE_TAG: ${{ inputs.release_tag }}
+    steps:
+      - name: Verify trusted build and existing draft
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$RUN_ID" =~ ^[0-9]+$ ]]
+          [[ "$EXPECTED_SHA" =~ ^[a-f0-9]{40}$ ]]
+          [[ "$RELEASE_TAG" =~ ^android-v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID" > "$RUNNER_TEMP/source-run.json"
+          gh api "repos/$GITHUB_REPOSITORY/releases/tags/$RELEASE_TAG" > "$RUNNER_TEMP/draft.json"
+          python3 - <<'PY'
+          import json, os
+          from pathlib import Path
+          run=json.loads((Path(os.environ['RUNNER_TEMP'])/'source-run.json').read_text())
+          draft=json.loads((Path(os.environ['RUNNER_TEMP'])/'draft.json').read_text())
+          assert run['conclusion']=='success' and run['head_sha']==os.environ['EXPECTED_SHA']
+          assert run['name']=='Release Build & Publish' and run['event']=='workflow_dispatch'
+          assert run['head_repository']['full_name']==os.environ['GITHUB_REPOSITORY']
+          assert draft['draft'] is True and draft['tag_name']==os.environ['RELEASE_TAG']
+          print('Verified successful source build and existing draft release')
+          PY
+      - uses: actions/download-artifact@v4
+        with:
+          name: android-arm64-apk
+          run-id: ${{ inputs.run_id }}
+          github-token: ${{ github.token }}
+          path: artifacts
+      - name: Upload signed APK and checksums
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd artifacts
+          shopt -s nullglob
+          apks=(beyondbridge-v*-android-arm64.apk)
+          [[ ${#apks[@]} == 1 ]]
+          [[ "${apks[0]}" == "beyondbridge-${RELEASE_TAG#android-}-android-arm64.apk" ]]
+          unzip -t "${apks[0]}" >/dev/null
+          sha256sum "${apks[0]}" > SHA256SUMS.txt
+          gh release upload "$RELEASE_TAG" "${apks[0]}" SHA256SUMS.txt --repo "$GITHUB_REPOSITORY" --clobber
+          gh api "repos/$GITHUB_REPOSITORY/releases/tags/$RELEASE_TAG" > "$RUNNER_TEMP/uploaded.json"
+          python3 - <<'PY'
+          import hashlib, json, os
+          from pathlib import Path
+          release=json.loads((Path(os.environ['RUNNER_TEMP'])/'uploaded.json').read_text())
+          for asset in release['assets']:
+              path=Path(asset['name'])
+              assert path.is_file()
+              assert asset['digest']=='sha256:'+hashlib.sha256(path.read_bytes()).hexdigest()
+          assert len(release['assets'])==2
+          print('Verified both uploaded asset digests')
+          PY
