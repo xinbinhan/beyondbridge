@@ -429,6 +429,7 @@ final class MacVirtualDisplayManager {
     private var savedPhysicalOrigins: [BeyondBridgeMacDisplayOriginEntry] = []
     private var savedPhysicalPrimaryID: CGDirectDisplayID = 0
     private var activeSpec: VirtualDisplaySpec?
+    private var nestedRdpCompatibility = false
     func refreshAfterSpaceChange(_ id: CGDirectDisplayID) {
         nestedRdpDisplayRefresh.refreshBeforeCapture(displayID: id, folded: true, spaceChange: true)
     }
@@ -586,7 +587,7 @@ final class MacVirtualDisplayManager {
             return nil
         }
 
-        let spec = VirtualDisplayMath.resolveVirtualDisplaySpec(
+        let requestedSpec = VirtualDisplayMath.resolveVirtualDisplaySpec(
             requestedW: requestedW,
             requestedH: requestedH,
             fps: fps,
@@ -594,12 +595,21 @@ final class MacVirtualDisplayManager {
             extendDisplay: extendDisplay
         )
 
+        let windowsAppRunning = NSWorkspace.shared.runningApplications.contains {
+            NestedRdpDisplayPolicy.isNestedRdpClient($0.bundleIdentifier)
+        }
         lock.lock()
+        if !extendDisplay && manageWindows && windowsAppRunning { nestedRdpCompatibility = true }
+        let compatible = nestedRdpCompatibility && !extendDisplay && manageWindows
         let existing = bridge
         let wasExtend = activeExtendMode
         let previousSpec = activeSpec
         lock.unlock()
 
+        let spec = NestedRdpDisplayPolicy.compatibleDesktop(requestedSpec, enabled: compatible)
+        if spec != requestedSpec {
+            fputs("[nested-rdp-display] compatible desktop logical=\(spec.logicalWidth)x\(spec.logicalHeight) requested=\(requestedSpec.logicalWidth)x\(requestedSpec.logicalHeight) stream=\(spec.streamWidth)x\(spec.streamHeight)\n", stderr)
+        }
         let newlyCreated = !(existing?.isActive ?? false)
         let activeBridge: BeyondBridgeMacVirtualDisplayBridge
         if let existing, existing.isActive {
@@ -1005,6 +1015,7 @@ final class MacVirtualDisplayManager {
         savedPhysicalOrigins = []
         savedPhysicalPrimaryID = 0
         activeSpec = nil
+        if permanently { nestedRdpCompatibility = false }
         activeExtendMode = false
         activePrivacyMode = false
         activeHeadlessFallback = false

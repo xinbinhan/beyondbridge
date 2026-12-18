@@ -30,6 +30,23 @@ final class NestedRdpDisplayPolicyTests: XCTestCase {
         XCTAssertNil(NestedRdpDisplayPolicy.portraitWindowSize(display: CGSize(width: 2480, height: 2200)))
     }
 
+    func testWindowsAppDesktopKeepsPhoneAspectWhenMinimumWidthIsApplied() {
+        let requested = VirtualDisplayMath.resolveVirtualDisplaySpec(requestedW: 1172, requestedH: 2748,
+            fps: 120, scalePercent: 200, extendDisplay: false)
+        XCTAssertEqual(requested.logicalWidth, 586)
+        let adjusted = NestedRdpDisplayPolicy.compatibleDesktop(requested, enabled: true)
+        XCTAssertEqual(adjusted.logicalWidth, 640)
+        XCTAssertEqual(adjusted.logicalHeight, 1500)
+        XCTAssertEqual(adjusted.streamWidth, 1172)
+        XCTAssertEqual(adjusted.streamHeight, 2748)
+        XCTAssertEqual(Double(adjusted.logicalWidth) / Double(adjusted.logicalHeight),
+            Double(adjusted.streamWidth) / Double(adjusted.streamHeight), accuracy: 0.001)
+        XCTAssertEqual(NestedRdpDisplayPolicy.compatibleDesktop(requested, enabled: false), requested)
+        let inner = VirtualDisplayMath.resolveVirtualDisplaySpec(requestedW: 2200, requestedH: 2480,
+            fps: 120, scalePercent: 200, extendDisplay: false)
+        XCTAssertEqual(NestedRdpDisplayPolicy.compatibleDesktop(inner, enabled: true), inner)
+    }
+
     private func spec(_ width: Int, _ height: Int, fps: Int = 60) -> VirtualDisplaySpec {
         VirtualDisplaySpec(streamWidth: width, streamHeight: height, logicalWidth: width,
                            logicalHeight: height, hiDPI: false, fps: fps)

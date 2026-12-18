@@ -1,6 +1,17 @@
 import Foundation
 
 public enum NestedRdpDisplayPolicy {
+    /// This Windows App path was observed clamping a 586pt-wide desktop to 640px.
+    /// Enlarge both logical axes together; encoding still targets the original phone size.
+    public static func compatibleDesktop(_ spec: VirtualDisplaySpec, enabled: Bool) -> VirtualDisplaySpec {
+        guard enabled, spec.hiDPI, spec.logicalWidth < 640,
+              spec.streamWidth > 0, spec.streamHeight > spec.streamWidth else { return spec }
+        let height = Int((640.0 * Double(spec.streamHeight) / Double(spec.streamWidth)).rounded()) & ~1
+        guard height >= 240, height <= 2160 else { return spec }
+        return VirtualDisplaySpec(streamWidth: spec.streamWidth, streamHeight: spec.streamHeight,
+            logicalWidth: 640, logicalHeight: height, hiDPI: spec.hiDPI, fps: spec.fps)
+    }
+
     public static func portraitWindowSize(display: CGSize) -> CGSize? {
         guard display.width >= 160, display.height > display.width * 1.8 else { return nil }
         return CGSize(width: floor(display.width * 0.9), height: floor(display.height * 0.9))
