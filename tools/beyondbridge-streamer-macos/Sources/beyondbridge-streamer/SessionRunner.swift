@@ -282,6 +282,9 @@ final class StreamServerRuntime {
         defer { caretProbe.stop() }
         if !retainedDesktop { localDesktop.reset() }
         let state = ActiveSessionContext(cfg: initialCfg, vddManager: desktopManager)
+        // A short-lived authenticated reconnect may fail before the media loop.
+        // It must inherit the previous desktop instead of tearing it down by default.
+        state.preserveDesktop = retainedDesktop
         state.localTakeover = { [self] in localDesktop.shouldRestore }
         state.vddManager.inputGuard.onPhysicalActivity = { [weak localDesktop] event in
             localDesktop?.observe(event)
@@ -780,6 +783,7 @@ final class StreamServerRuntime {
         }
 
         guard startMedia(initialCfg) else {
+            fputs("[desktop-retention] media startup failed inherited=\(state.preserveDesktop) display=\(desktopManager.currentDisplayID)\n", stderr)
             audioMuteGuard.restoreAll()
             spaceSwitcher.cancel()
             state.teardownAll()
