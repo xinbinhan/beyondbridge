@@ -37,17 +37,21 @@ class ComputerKeyboardPanelTest {
   @Test fun browserBackButtonRequiresLongPressToMove() = verifyFloatingButton(FloatingSessionButton.BACK)
   @Test fun browserForwardButtonRequiresLongPressToMove() = verifyFloatingButton(FloatingSessionButton.FORWARD)
 
-  @Test fun screenPickerGroupsTargetsAndSelectsExactDisplayAndSpace() {
+  @Test fun screenPickerShowsOnlyAdaptedDesktopsAndSelectsExactSpace() {
     var landscape by mutableStateOf(false)
     val selected = mutableListOf<Pair<Long, String>>()
     val state = com.beyondbridge.remote.rdp.ScreenPickerState(groups = listOf(
       com.beyondbridge.remote.rdp.ScreenPickerGroup(25, "内置显示器", listOf(
-        com.beyondbridge.remote.rdp.ScreenPickerItem("1", "桌面 1", "desktop", true),
-        com.beyondbridge.remote.rdp.ScreenPickerItem("2", "桌面 2", "desktop", false),
+        com.beyondbridge.remote.rdp.ScreenPickerItem("10", "内置屏桌面", "desktop", false),
       )),
       com.beyondbridge.remote.rdp.ScreenPickerGroup(88, "外接显示器 1", listOf(
-        com.beyondbridge.remote.rdp.ScreenPickerItem("40", "全屏应用 1", "fullscreen", false),
+        com.beyondbridge.remote.rdp.ScreenPickerItem("20", "外接屏桌面", "desktop", false),
       )),
+      com.beyondbridge.remote.rdp.ScreenPickerGroup(99, "手机适配桌面", listOf(
+        com.beyondbridge.remote.rdp.ScreenPickerItem("1", "桌面 1", "desktop", true),
+        com.beyondbridge.remote.rdp.ScreenPickerItem("2", "桌面 2", "desktop", false),
+        com.beyondbridge.remote.rdp.ScreenPickerItem("40", "全屏应用 1", "fullscreen", false),
+      ), isVirtual = true),
     ))
     rule.setContent {
       val config = Configuration(LocalConfiguration.current).apply {
@@ -61,8 +65,11 @@ class ComputerKeyboardPanelTest {
       }
     }
     rule.onNodeWithText("桌面 1 · 当前").assertIsDisplayed()
+    for (hidden in listOf("内置显示器", "外接显示器 1", "手机适配桌面", "内置屏桌面", "外接屏桌面")) {
+      rule.onNodeWithText(hidden).assertDoesNotExist()
+    }
     rule.onNodeWithText("桌面 2").performClick()
-    rule.runOnIdle { assertEquals(listOf(25L to "2"), selected) }
+    rule.runOnIdle { assertEquals(listOf(99L to "2"), selected) }
     fun savePicker(name: String) {
       val dir = File(InstrumentationRegistry.getInstrumentation().targetContext.getExternalFilesDir(null), "keyboard-previews").apply { mkdirs() }
       val bmp = rule.onNodeWithTag("screen-picker-content").captureToImage().asAndroidBitmap()
@@ -75,9 +82,9 @@ class ComputerKeyboardPanelTest {
     }
     savePicker("screen-picker-portrait.png")
     rule.runOnIdle { landscape = true }
-    rule.onNodeWithTag("screen-picker-grid").performScrollToIndex(4)
+    rule.onNodeWithTag("screen-picker-grid").performScrollToIndex(2)
     rule.onNodeWithText("全屏应用 1").performClick()
-    rule.runOnIdle { assertEquals(88L to "40", selected.last()) }
+    rule.runOnIdle { assertEquals(99L to "40", selected.last()) }
     rule.onNodeWithText("刷新").assertIsDisplayed()
     rule.onNodeWithText("关闭").assertIsDisplayed()
     savePicker("screen-picker-landscape.png")

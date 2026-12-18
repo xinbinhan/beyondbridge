@@ -30,6 +30,7 @@ internal fun MacScreenPickerDialog(
 ) {
   val configuration = LocalConfiguration.current
   val compact = configuration.screenHeightDp < 480
+  val desktopGroups = state.groups.filter { it.isVirtual }
   Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
     Surface(
       modifier = Modifier.testTag("screen-picker-content")
@@ -39,7 +40,7 @@ internal fun MacScreenPickerDialog(
     ) {
       Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-          Text("选择屏幕 / 桌面", modifier = Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+          Text("选择桌面", modifier = Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
           TextButton(onClick = onRefresh, enabled = !state.loading && !state.selecting) { Text("刷新") }
           TextButton(onClick = onDismiss) { Text("关闭") }
         }
@@ -50,21 +51,14 @@ internal fun MacScreenPickerDialog(
           }
         }
         state.error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall, maxLines = 2) }
-        if (!state.loading && state.groups.isEmpty() && state.error == null) {
-          Text("没有可选择的屏幕，请刷新或确认 Mac 已登录桌面。", style = MaterialTheme.typography.bodySmall)
+        if (!state.loading && desktopGroups.none { it.items.isNotEmpty() } && state.error == null) {
+          Text("没有可选择的桌面，请刷新或重新连接 Mac。", style = MaterialTheme.typography.bodySmall)
         }
         LazyVerticalGrid(
           columns = GridCells.Adaptive(132.dp), modifier = Modifier.testTag("screen-picker-grid").weight(1f, fill = false).fillMaxWidth(),
           horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-          state.groups.forEach { group ->
-            item(key = "display-${group.id}", span = { GridItemSpan(maxLineSpan) }) {
-              Column(Modifier.padding(top = 6.dp)) {
-                Text(group.title, style = MaterialTheme.typography.titleSmall)
-                if (!group.isVirtual) Text("保持屏幕原有比例", style = MaterialTheme.typography.labelSmall,
-                  color = MaterialTheme.colorScheme.onSurfaceVariant)
-              }
-            }
+          desktopGroups.forEach { group ->
             items(group.items, key = { "${group.id}:${it.id}" }) { item ->
               val bitmap = remember(item.thumbnail) {
                 item.thumbnail?.let { encoded -> runCatching {
@@ -84,7 +78,7 @@ internal fun MacScreenPickerDialog(
               ) {
                 Column(Modifier.padding(8.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
                   Box(Modifier.fillMaxWidth().height(if (compact) 56.dp else 94.dp), contentAlignment = Alignment.Center) {
-                    if (bitmap != null) Image(bitmap, contentDescription = "${group.title} ${item.title}预览",
+                    if (bitmap != null) Image(bitmap, contentDescription = "${item.title}预览",
                       contentScale = ContentScale.Fit, modifier = Modifier.fillMaxSize())
                     else Text("暂无预览", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                   }
