@@ -204,9 +204,13 @@ final class NestedRdpDisplayRefresh {
                   CGDisplayIsActive(pending.displayID) != 0,
                   NSWorkspace.shared.frontmostApplication?.processIdentifier == pending.pid else { return }
             var value: CFTypeRef?
-            guard AXUIElementCopyAttributeValue(pending.window, kAXRoleAttribute as CFString, &value) == .success else {
-                pendingFullscreen = nil
-                fputs("[nested-rdp-display] pending original window no longer available\n", stderr)
+            let status = AXUIElementCopyAttributeValue(pending.window, kAXRoleAttribute as CFString, &value)
+            guard status == .success else {
+                // cannotComplete/apiDisabled can be transient while macOS unlocks.
+                if status == .invalidUIElement {
+                    pendingFullscreen = nil
+                    fputs("[nested-rdp-display] pending original window no longer available\n", stderr)
+                }
                 return
             }
             // Operate only on the exact window whose fullscreen state BB changed.
