@@ -762,12 +762,12 @@ final class MacVirtualDisplayManager {
 
         curtain.update(enabled: effPrivacy, virtualDisplayID: did)
         if manageWindows && !extendDisplay && !physIDs.isEmpty {
-            clampOpenWindowsToVirtualBounds(virtualBounds: finalBounds)
+            clampOpenWindowsToVirtualBounds(virtualBounds: finalBounds, preserveFullscreen: !newlyCreated && !wasExtend)
             if effPrivacy || newlyCreated || wasExtend {
                 CGWarpMouseCursorPosition(CGPoint(x: finalBounds.midX, y: finalBounds.midY))
             }
         } else if manageWindows && effPrivacy {
-            clampOpenWindowsToVirtualBounds(virtualBounds: finalBounds)
+            clampOpenWindowsToVirtualBounds(virtualBounds: finalBounds, preserveFullscreen: !newlyCreated && !wasExtend)
             CGWarpMouseCursorPosition(CGPoint(x: finalBounds.midX, y: finalBounds.midY))
         }
 
@@ -1011,7 +1011,7 @@ final class MacVirtualDisplayManager {
 
     /// Best-effort moves normal user windows onto the primary virtual display when privacy mode
     /// blanks out physical displays so existing open windows are accessible remotely.
-    private func clampOpenWindowsToVirtualBounds(virtualBounds: CGRect) {
+    private func clampOpenWindowsToVirtualBounds(virtualBounds: CGRect, preserveFullscreen: Bool = true) {
         guard !SessionState.current().isLockedOrPreLogin else { return }
         guard AXIsProcessTrusted() else { return }
         let myPID = getpid()
@@ -1027,6 +1027,11 @@ final class MacVirtualDisplayManager {
                 continue
             }
             for win in windows {
+                if preserveFullscreen {
+                    var fullscreen: CFTypeRef?
+                    if AXUIElementCopyAttributeValue(win, "AXFullScreen" as CFString, &fullscreen) == .success,
+                       (fullscreen as? Bool) == true { continue }
+                }
                 var posVal: CFTypeRef?
                 var sizeVal: CFTypeRef?
                 guard AXUIElementCopyAttributeValue(win, kAXPositionAttribute as CFString, &posVal) == .success,

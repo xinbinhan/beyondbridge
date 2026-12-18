@@ -127,15 +127,12 @@ final class NestedRdpDisplayRefresh {
         let fullScreen = isFullScreen(window)
         inFlight = true
         if fullScreen {
-            // Match the manual recovery that succeeds: exit then restore this
-            // window's native fullscreen state, without quitting or reconnecting RDP.
-            guard AXUIElementSetAttributeValue(window, "AXFullScreen" as CFString, kCFBooleanFalse) == .success else {
+            // Native fullscreen belongs to its Space. Toggling it during a display
+            // resize can leave Windows App's ordinary and fullscreen views out of sync.
+            awaitWindow(window, app: app, pid: pid, fullscreen: true, budget: 0.9,
+                        expectedBounds: CGDisplayBounds(displayID)) { [self] stable in
+                fputs("[nested-rdp-display] native fullscreen layout observed display=\(displayID) stable=\(stable)\n", stderr)
                 finish(request)
-                fputs("[nested-rdp-display] fullscreen refresh unavailable display=\(displayID)\n", stderr)
-                return
-            }
-            awaitWindow(window, app: app, pid: pid, fullscreen: false, budget: 0.7) { [self] _ in
-                restoreFullscreen(window: window, app: app, pid: pid, displayID: displayID, request: request, retry: true)
             }
         } else {
             let nudged = CGSize(width: max(100, rect.width - 2), height: max(100, rect.height - 2))
@@ -157,41 +154,21 @@ final class NestedRdpDisplayRefresh {
         }
     }
 
-    private func restoreFullscreen(window: AXUIElement, app: AXUIElement, pid: pid_t,
-                                   displayID: CGDirectDisplayID, request: UInt64, retry: Bool) {
-        guard !isClosing, isSameFocusedWindow(window, app: app, pid: pid) else { finish(request); return }
-        let ok = isFullScreen(window)
-            || AXUIElementSetAttributeValue(window, "AXFullScreen" as CFString, kCFBooleanTrue) == .success
-        if ok {
-            awaitWindow(window, app: app, pid: pid, fullscreen: true, budget: 0.7) { [self] stable in
-                if !stable && retry && isSameFocusedWindow(window, app: app, pid: pid) {
-                    restoreFullscreen(window: window, app: app, pid: pid, displayID: displayID, request: request, retry: false)
-                    return
-                }
-                fputs("[nested-rdp-display] fullscreen ready before capture display=\(displayID) stable=\(stable)\n", stderr)
-                finish(request)
-            }
-            return
-        }
-        if !ok && retry {
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) { [self] in
-                restoreFullscreen(window: window, app: app, pid: pid, displayID: displayID, request: request, retry: false)
-            }
-            return
-        }
-        finish(request)
-        fputs("[nested-rdp-display] fullscreen layout refreshed display=\(displayID) restored=\(ok)\n", stderr)
-    }
-
     private func awaitWindow(_ window: AXUIElement, app: AXUIElement, pid: pid_t,
-                             fullscreen: Bool, budget: Double, done: @escaping (Bool) -> Void) {
+                             fullscreen: Bool, budget: Double, expectedBounds: CGRect? = nil,
+                             done: @escaping (Bool) -> Void) {
         let deadline = DispatchTime.now().uptimeNanoseconds + UInt64(budget * 1_000_000_000)
         var stability = NestedRdpWindowStability()
         func poll() {
             guard !isClosing, isSameFocusedWindow(window, app: app, pid: pid) else { done(false); return }
             let now = DispatchTime.now().uptimeNanoseconds
-            if let rect = windowRect(window), stability.observe(x: rect.minX, y: rect.minY,
-                width: rect.width, height: rect.height, fullscreen: isFullScreen(window),
+            let frame = windowRect(window)
+            let fits = expectedBounds.map { bounds in
+                frame.map { abs($0.width - bounds.width) < 4 && abs($0.height - bounds.height) < 4
+                    && abs($0.minX - bounds.minX) < 4 && abs($0.minY - bounds.minY) < 4 } ?? false
+            } ?? true
+            if let rect = frame, stability.observe(x: rect.minX, y: rect.minY,
+                width: fits ? rect.width : 0, height: rect.height, fullscreen: isFullScreen(window),
                 expectedFullscreen: fullscreen, nowNs: now) {
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) { done(true) }
             } else if now >= deadline { done(false) }
