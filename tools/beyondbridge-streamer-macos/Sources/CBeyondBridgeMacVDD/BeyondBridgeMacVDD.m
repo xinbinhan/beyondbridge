@@ -240,7 +240,10 @@
                     did, logicalWidth, logicalHeight, retry + 1);
             continue;
         }
-        BOOL alreadyMatches = [[self currentSnapshot] matchesLogicalWidth:logicalWidth height:logicalHeight hiDPI:hiDPI];
+        double expectedRefreshRate = CGDisplayModeGetRefreshRate(best);
+        BeyondBridgeMacVDDModeSnapshot *current = [self currentSnapshot];
+        BOOL alreadyMatches = [current matchesLogicalWidth:logicalWidth height:logicalHeight hiDPI:hiDPI]
+            && (expectedRefreshRate <= 0 || fabs(current.refreshRate - expectedRefreshRate) < 0.5);
         CGError result = kCGErrorSuccess;
         if (!alreadyMatches) {
             CGDisplayConfigRef cfg = NULL;
@@ -266,7 +269,8 @@
         for (int poll = 0; poll < 25; poll++) {
             CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.04, false);
             BeyondBridgeMacVDDModeSnapshot *snapshot = [self currentSnapshot];
-            if ([snapshot matchesLogicalWidth:logicalWidth height:logicalHeight hiDPI:hiDPI]) {
+            if ([snapshot matchesLogicalWidth:logicalWidth height:logicalHeight hiDPI:hiDPI]
+                && (expectedRefreshRate <= 0 || fabs(snapshot.refreshRate - expectedRefreshRate) < 0.5)) {
                 if (++stableSamples >= 3) {
                     if (outSnapshot) *outSnapshot = snapshot;
                     fprintf(stdout, "[display-mode] virtual mode verified display=%u logical=%ux%u backing=%lux%lu bounds=%.0fx%.0f retry=%d\n",
