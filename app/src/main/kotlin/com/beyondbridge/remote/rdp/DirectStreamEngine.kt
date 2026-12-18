@@ -81,6 +81,8 @@ class DirectStreamEngine(
   private val _screenPickerState = MutableStateFlow(ScreenPickerState())
   internal val screenPickerState: StateFlow<ScreenPickerState> = _screenPickerState.asStateFlow()
   private val screenPickerGeneration = AtomicLong(0)
+  @Volatile private var cachedScreenPickerGroups: List<ScreenPickerGroup> = emptyList()
+  @Volatile private var pendingScreenPickerTarget: Pair<String, Pair<Long, String>?> = "" to null
 
   fun requestScreenPicker(displayId: Long? = null, spaceId: String? = null) {
     if (activeProfile?.isMacOsHost != true || extendDisplayEnabled || socket?.isConnected != true) {
@@ -89,7 +91,8 @@ class DirectStreamEngine(
     }
     val generation = screenPickerGeneration.incrementAndGet()
     val id = "screen-$generation"
-    val oldGroups = _screenPickerState.value.groups
+    val oldGroups = _screenPickerState.value.groups.ifEmpty { cachedScreenPickerGroups }
+    pendingScreenPickerTarget = id to displayId?.let { it to spaceId!! }
     _screenPickerState.value = ScreenPickerState(requestId = id, loading = displayId == null,
       selecting = displayId != null, groups = oldGroups)
     val payload = ScreenPickerProtocol.request(id, displayId, spaceId)
@@ -689,6 +692,7 @@ class DirectStreamEngine(
     outStream = null
     releaseDecoder()
 
+    cachedScreenPickerGroups = emptyList()
     dismissScreenPicker()
 
     if (stopTunnel) {
@@ -1481,8 +1485,15 @@ class DirectStreamEngine(
           DirectStreamProtocol.MSG_SCREEN_PICKER_RESULT -> {
             runCatching { ScreenPickerProtocol.parse(pkt.payload) }.onSuccess { response ->
               val current = _screenPickerState.value
-              if (response.requestId == current.requestId) {
-                _screenPickerState.value = response.copy(groups = response.groups.ifEmpty { current.groups })
+              if (response.requestId == current.requestId && response.requestId == "screen-${screenPickerGeneration.get()}") {
+                val target = pendingScreenPickerTarget.takeIf { it.first == response.requestId }?.second
+                var groups = response.groups.ifEmpty { current.groups }
+                if (response.selected && target != null) {
+                  groups = groups.map { group -> group.copy(items = group.items.map { item ->
+                    item.copy(isCurrent = group.id == target.first && item.id == target.second)
+                  }) }
+                }
+                if (_screenPickerState.compareAndSet(current, response.copy(groups = groups))) cachedScreenPickerGroups = groups
               }
             }.onFailure {
               val current = _screenPickerState.value

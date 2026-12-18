@@ -315,6 +315,11 @@ final class StreamServerRuntime {
             }
         }
         func finishScreenSelection(_ request: ScreenPickerRequest, _ geometry: DisplayGeometryInfo) {
+            guard request.displayId == geometry.displayID, CGDisplayIsActive(geometry.displayID) != 0 else {
+                state.lock.lock(); state.screenSelectionInFlight = false; state.lock.unlock()
+                sendPicker(ScreenPickerCatalog.response(requestId: request.requestId, error: "目标显示器已变化，请刷新后重试"))
+                return
+            }
             spaceSwitcher.select(spaceID: UInt64(request.spaceId ?? "0") ?? 0, geometry: geometry) { success in
                 state.lock.lock(); state.screenSelectionInFlight = false; state.lock.unlock()
                 sendPicker(ScreenPickerCatalog.response(requestId: request.requestId,

@@ -48,24 +48,6 @@ jobs:
         with:
           node-version: '20'
 
-      - name: Verify desktop HOME and appearance regressions
-        shell: bash
-        run: |
-          set -euo pipefail
-          bash -n tools/ci/package-macos-release.sh
-          cd tools/beyondbridge
-          CGO_ENABLED=1 go test -count=1 -timeout=2m -v -run 'TestDesktopRepairsInheritedRootHome|TestDarwinSystemAppearance|TestUIThemePrefsRoundTripAndSystemFallback|TestViewerThemeIPCInitAndLiveBroadcast' .
-
-      - name: Verify beyondbridge-service tests and macOS builds
-        shell: bash
-        run: |
-          set -euo pipefail
-          cd tools/beyondbridge-service
-          go test -count=1 ./...
-          go build -o "$RUNNER_TEMP/beyondbridge-service-darwin-arm64" ./cmd/beyondbridge-service
-          GOARCH=amd64 go build -o "$RUNNER_TEMP/beyondbridge-service-darwin-amd64" ./cmd/beyondbridge-service
-          "$RUNNER_TEMP/beyondbridge-service-darwin-arm64" --help >/dev/null 2>&1 || true
-
       - name: Verify macOS Swift streamer tests and builds
         shell: bash
         run: |
@@ -83,6 +65,24 @@ jobs:
           "$RUNNER_TEMP/beyondbridge-streamer-darwin-arm64" --help >/dev/null
           "$RUNNER_TEMP/beyondbridge-streamer-darwin-arm64" --restore-displays
           "$RUNNER_TEMP/beyondbridge-viewer-darwin-arm64" --help >/dev/null
+
+      - name: Verify desktop HOME and appearance regressions
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash -n tools/ci/package-macos-release.sh
+          cd tools/beyondbridge
+          CGO_ENABLED=1 go test -count=1 -timeout=2m -v -run 'TestDesktopRepairsInheritedRootHome|TestDarwinSystemAppearance|TestUIThemePrefsRoundTripAndSystemFallback|TestViewerThemeIPCInitAndLiveBroadcast' .
+
+      - name: Verify beyondbridge-service tests and macOS builds
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd tools/beyondbridge-service
+          go test -count=1 ./...
+          go build -o "$RUNNER_TEMP/beyondbridge-service-darwin-arm64" ./cmd/beyondbridge-service
+          GOARCH=amd64 go build -o "$RUNNER_TEMP/beyondbridge-service-darwin-amd64" ./cmd/beyondbridge-service
+          "$RUNNER_TEMP/beyondbridge-service-darwin-arm64" --help >/dev/null 2>&1 || true
 
       - name: Verify p2p-probe tests and macOS build
         shell: bash
