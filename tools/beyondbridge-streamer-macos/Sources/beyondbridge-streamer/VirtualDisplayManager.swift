@@ -1005,6 +1005,7 @@ final class MacVirtualDisplayManager {
             fflush(stdout)
         } else {
             Self.removeTopologyBackup()
+            if permanently { originalWindowLayout.restore(permanently: true) }
         }
     }
 
