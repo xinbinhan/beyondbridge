@@ -32,8 +32,13 @@ final class ClipboardSync {
 
         let applyBlock = { [weak self] in
             let pb = NSPasteboard.general
-            pb.clearContents()
-            pb.setString(bounded, forType: .string)
+            // Preserve ownership and rich formats supplied by Windows App when text is already equal.
+            // Repeated identical writes can restart nested RDP clipboard redirection unnecessarily.
+            let existing = pb.string(forType: .string).map { boundedClipboardLf(normalizeClipboardLf($0)) }
+            if existing != bounded {
+                pb.clearContents()
+                pb.setString(bounded, forType: .string)
+            }
             self?.lock.lock()
             self?.lastChangeCount = pb.changeCount
             self?.lock.unlock()

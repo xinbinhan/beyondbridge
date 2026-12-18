@@ -1085,7 +1085,10 @@ class DirectStreamEngine(
       handleInitialConnectClipboard()
       return
     }
-    val text = readLocalClipboardText() ?: return
+    val clip = runCatching { clipboardManager?.primaryClip }.getOrNull() ?: return
+    if (clip.itemCount <= 0 ||
+      !shouldSendClipboardToRemote(clip.description?.label?.toString(), force)) return
+    val text = runCatching { clip.getItemAt(0).coerceToText(appContext)?.toString() }.getOrNull() ?: return
     val key = DirectStreamProtocol.normalizeClipboardLf(text)
     if (key.isEmpty()) return
     synchronized(clipboardLock) {
@@ -2557,6 +2560,9 @@ class DirectStreamEngine(
       val rem = deadlineElapsedMs - nowElapsedMs
       return if (rem <= 0L) 0 else rem.coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
     }
+
+    internal fun shouldSendClipboardToRemote(clipLabel: String?, force: Boolean): Boolean =
+      force || clipLabel != CLIPBOARD_SYNC_LABEL
 
     internal fun shouldPushInitialLocalClipboard(
       clipLabel: String?,

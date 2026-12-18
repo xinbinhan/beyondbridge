@@ -534,6 +534,16 @@ class DirectStreamProtocolTest {
   }
 
   @Test
+  fun queuedRemoteClipboardChangeCannotEchoAfterNewerPacketButManualSyncWorks() {
+    // A queued main-thread apply of A can run after the socket thread has recorded B.
+    // Label identity must win over last-text comparisons for every automatic entry point.
+    assertFalse(DirectStreamEngine.shouldSendClipboardToRemote(DirectStreamEngine.CLIPBOARD_SYNC_LABEL, false))
+    assertTrue(DirectStreamEngine.shouldSendClipboardToRemote(DirectStreamEngine.CLIPBOARD_SYNC_LABEL, true))
+    assertTrue(DirectStreamEngine.shouldSendClipboardToRemote("local editor", false))
+    assertTrue(DirectStreamEngine.shouldSendClipboardToRemote(null, false))
+  }
+
+  @Test
   fun initialClipboardSkipsRemoteEchoLabelAndStaleEntries() {
     val now = 1_700_000_000_000L
     // A clip previously applied by remote sync carries label "BEYONDBRIDGE" and must never bounce back on reconnect/unlock.
