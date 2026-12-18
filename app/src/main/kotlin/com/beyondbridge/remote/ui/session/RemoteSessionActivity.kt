@@ -317,6 +317,28 @@ class RemoteSessionActivity : ComponentActivity() {
   private var debugNetemReceiver: BroadcastReceiver? = null
   private val renderedTransitionSnapshotIdState = mutableLongStateOf(0L)
   private val screenPickerVisible = mutableStateOf(false)
+  private val screenSwitchCover = mutableStateOf<Bitmap?>(null)
+  private var screenSwitchCoverGeneration = 0L
+
+  private fun clearScreenSwitchCover() {
+    screenSwitchCoverGeneration++
+    screenSwitchCover.value = null
+  }
+
+  private fun selectScreenWithCover(display: Long, space: String) {
+    if (screenSwitchCover.value != null) return
+    val generation = ++screenSwitchCoverGeneration
+    captureFullscreenSnapshotForFloating { bitmap ->
+      if (generation != screenSwitchCoverGeneration || isFinishing ||
+        engine.sessionState.value !is RdpSessionState.Connected) return@captureFullscreenSnapshotForFloating
+      screenSwitchCover.value = bitmap
+      screenPickerVisible.value = false
+      engine.selectScreenTarget(display, space)
+      mainHandler.postDelayed({
+        if (generation == screenSwitchCoverGeneration) clearScreenSwitchCover()
+      }, 8_000L)
+    }
+  }
   private val mainHandler = Handler(Looper.getMainLooper())
   private var viewerViewportWidth = 0
   private var viewerViewportHeight = 0
@@ -546,7 +568,16 @@ class RemoteSessionActivity : ComponentActivity() {
         LaunchedEffect(screenPicker.selected) {
           if (screenPicker.selected) {
             screenPickerVisible.value = false
+            val generation = screenSwitchCoverGeneration
+            mainHandler.postDelayed({
+              if (generation == screenSwitchCoverGeneration) clearScreenSwitchCover()
+            }, 150L)
             engine.dismissScreenPicker()
+          }
+        }
+        LaunchedEffect(screenPicker.error, sessionState, isFloatingMode) {
+          if (screenPicker.error != null || sessionState !is RdpSessionState.Connected || isFloatingMode) {
+            clearScreenSwitchCover()
           }
         }
         if (screenPickerVisible.value) {
@@ -554,7 +585,7 @@ class RemoteSessionActivity : ComponentActivity() {
             state = screenPicker,
             onDismiss = { screenPickerVisible.value = false; engine.dismissScreenPicker() },
             onRefresh = { engine.requestScreenPicker() },
-            onSelect = { display, space -> if (!isEffectiveViewOnly()) engine.selectScreenTarget(display, space) },
+            onSelect = { display, space -> if (!isEffectiveViewOnly()) selectScreenWithCover(display, space) },
             onNext = {
               screenPickerVisible.value = false
               engine.dismissScreenPicker()
@@ -879,6 +910,7 @@ class RemoteSessionActivity : ComponentActivity() {
           },
           fullscreenTransitionSnapshot = fullscreenTransitionSnapshot,
           pausedSessionBackdrop = pausedSessionBackdrop,
+          screenSwitchCover = if (isFloatingMode) null else screenSwitchCover.value,
           renderedTransitionSnapshotId = renderedTransitionSnapshotId,
           onClearTransitionSnapshot = { snapId ->
             RemoteSessionCoordinator.clearFullscreenTransitionSnapshot(snapId)
@@ -1183,6 +1215,7 @@ class RemoteSessionActivity : ComponentActivity() {
   }
 
   override fun onDestroy() {
+    clearScreenSwitchCover()
     mainHandler.removeCallbacks(applyViewportRunnable)
     pendingBridgeDismiss = false
     mainHandler.removeCallbacks(bridgeDismissRunnable)
@@ -1663,6 +1696,7 @@ private fun RemoteSessionScreen(
   onReturnHomeAndDisconnectEnded: () -> Unit,
   fullscreenTransitionSnapshot: RemoteSessionCoordinator.TransitionSnapshot?,
   pausedSessionBackdrop: RemoteSessionCoordinator.TransitionSnapshot?,
+  screenSwitchCover: Bitmap?,
   renderedTransitionSnapshotId: Long,
   onClearTransitionSnapshot: (Long) -> Unit,
   onSendCtrlAltDel: () -> Unit,
@@ -2356,6 +2390,20 @@ private fun RemoteSessionScreen(
           },
           modifier = Modifier.fillMaxSize(),
         )
+        if (screenSwitchCover != null && !screenSwitchCover.isRecycled) {
+          Image(
+            bitmap = remember(screenSwitchCover) { screenSwitchCover.asImageBitmap() },
+            contentDescription = null,
+            contentScale = ContentScale.FillBounds,
+            modifier = Modifier.fillMaxSize().pointerInput(screenSwitchCover) {
+              awaitPointerEventScope {
+                while (true) {
+                  awaitPointerEvent().changes.forEach { it.consume() }
+                }
+              }
+            },
+          )
+        }
         val activeTransitionSnap = fullscreenTransitionSnapshot?.takeIf { !it.bitmap.isRecycled }
         val activeBackdropSnap = if (isFloatingMode) pausedSessionBackdrop?.takeIf { !it.bitmap.isRecycled } else null
         val activeCoverSnap = activeTransitionSnap ?: activeBackdropSnap
