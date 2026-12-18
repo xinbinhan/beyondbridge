@@ -109,7 +109,12 @@ final class SpaceSwitcher {
                 Thread.sleep(forTimeInterval: 0.05)
                 if snapshot(displayID: geometry.displayID)?.current == target {
                     arrived = true
-                    Thread.sleep(forTimeInterval: 0.6)
+                    let outerFullscreen = NestedRdpDisplayPolicy.refreshAfterSpaceChange(
+                        moved: true, fullscreen: before.kinds[target] == 4,
+                        virtual: CGDisplayVendorNumber(geometry.displayID) == DisplayTopologyPolicy.virtualVendorID,
+                        width: Int(geometry.streamWidth), height: Int(geometry.streamHeight))
+                    // The focused-window refresh below already verifies its own animation.
+                    Thread.sleep(forTimeInterval: outerFullscreen ? 0.2 : 0.6)
                     break
                 }
             }
