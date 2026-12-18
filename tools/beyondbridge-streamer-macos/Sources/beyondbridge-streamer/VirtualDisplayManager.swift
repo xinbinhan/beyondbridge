@@ -426,6 +426,7 @@ final class MacVirtualDisplayManager {
     private var savedPhysicalPrimaryID: CGDirectDisplayID = 0
     private var activeSpec: VirtualDisplaySpec?
     private let nestedRdpDisplayRefresh = NestedRdpDisplayRefresh()
+    private let originalWindowLayout = OriginalWindowLayout()
     private var activeExtendMode = false
     private var activeExtendPlacement: ExtendPlacement = .right
     private var activePrivacyMode = false
@@ -597,6 +598,7 @@ final class MacVirtualDisplayManager {
             activeBridge = existing
         } else {
             // Snapshot physical monitor origins (both in-memory and atomically on disk for SIGKILL recovery)
+            if manageWindows && !extendDisplay { originalWindowLayout.captureOnce() }
             // before touching display topology.
             let physIDs = Self.activePhysicalDisplayIDs()
             let primaryPhys = CGMainDisplayID()
@@ -998,6 +1000,7 @@ final class MacVirtualDisplayManager {
                 let mainB = CGDisplayBounds(CGMainDisplayID())
                 CGWarpMouseCursorPosition(CGPoint(x: mainB.midX, y: mainB.midY))
             }
+            originalWindowLayout.restore(permanently: permanently)
             fputs("[vdd] deactivated macOS virtual display cleanly\n", stdout)
             fflush(stdout)
         } else {

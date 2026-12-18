@@ -9,6 +9,12 @@ final class UnlockManager {
     private let lock = NSLock()
     private var dispatched = false
     private var cancelled = false
+    private var running = false
+
+    func observeUnlockedDesktop() {
+        lock.lock(); defer { lock.unlock() }
+        if !running && !cancelled { dispatched = false }
+    }
 
     func cancel() { lock.lock(); cancelled = true; lock.unlock() }
     private var isCancelled: Bool { lock.lock(); defer { lock.unlock() }; return cancelled }
@@ -38,11 +44,13 @@ final class UnlockManager {
             return false
         }
         dispatched = true
+        running = true
         lock.unlock()
 
         let thread = Thread { [weak self] in
             defer { Self.wipeBytes(&bytes) }
             guard let self else { return }
+            defer { self.lock.lock(); self.running = false; self.lock.unlock() }
             Self.attemptUnlock(
                 passwordBytes: &bytes,
                 sessionMode: sessionMode,

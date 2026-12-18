@@ -69,6 +69,10 @@ class DirectStreamEngine(
   private var lastSyncedLocalKey: String? = null
   private var initialClipboardHandled: Boolean = false
   @Volatile private var foregroundActive: Boolean = false
+  private val resumeLockQuerySequence = AtomicLong(0)
+  @Volatile private var pendingResumeLockQuery = 0L
+  @Volatile private var resumeLockQueryDeadlineMs = 0L
+  private var lastResumeLockQueryMs = -5_000L
   private var clipListenerRegistered: Boolean = false
   private val primaryClipChangedListener = ClipboardManager.OnPrimaryClipChangedListener {
     if (socket?.isConnected == true && videoInfoReceived) {
@@ -318,6 +322,19 @@ class DirectStreamEngine(
 
   override fun setForeground(foreground: Boolean) {
     foregroundActive = foreground
+    if (!foreground) pendingResumeLockQuery = 0L
+    val resumeProfile = activeProfile
+    val now = SystemClock.elapsedRealtime()
+    if (foreground && resumeProfile?.isMacOsHost == true && resumeProfile.autoUnlockWindows
+      && resumeProfile.unlockPassword.isNotBlank() && !extendDisplayEnabled
+      && socket?.isConnected == true && now - lastResumeLockQueryMs >= 5_000L) {
+      lastResumeLockQueryMs = now
+      val query = resumeLockQuerySequence.incrementAndGet()
+      pendingResumeLockQuery = query
+      resumeLockQueryDeadlineMs = now + 5_000L
+      val payload = ByteBuffer.allocate(8).putLong(query).array()
+      sendExecutor.execute { sendPacketSync(DirectStreamProtocol.MSG_LOCK_STATE_REQUEST, payload) }
+    }
     updateClipboardListenerRegistration(register = foreground && socket?.isConnected == true)
     // Only force a CBR IDR keyframe when the decoder actually reset or stopped; hot-swapped live
     // decoders preserve sharp reference buffers across floating <-> fullscreen transitions.
@@ -693,6 +710,7 @@ class DirectStreamEngine(
     releaseDecoder()
 
     cachedScreenPickerGroups = emptyList()
+    pendingResumeLockQuery = 0L
     dismissScreenPicker()
 
     if (stopTunnel) {
@@ -1482,6 +1500,25 @@ class DirectStreamEngine(
           lastRxPacketNs = pktNowNs
         }
         when (pkt.msgType) {
+          DirectStreamProtocol.MSG_LOCK_STATE_RESULT -> {
+            ResumeUnlockReply.parse(pkt.payload)?.let { reply ->
+              val query = reply.query
+              val valid = reply.permitsUnlock(pendingResumeLockQuery, foregroundActive,
+                SystemClock.elapsedRealtime(), resumeLockQueryDeadlineMs)
+              if (query == pendingResumeLockQuery) pendingResumeLockQuery = 0L
+              val p = activeProfile
+              if (valid && p?.isMacOsHost == true
+                && p.autoUnlockWindows && p.unlockPassword.isNotBlank() && !extendDisplayEnabled) {
+                val payload = DirectStreamProtocol.encodeUnlockSessionPayload(p.unlockPassword)
+                val connection = socket
+                sendExecutor.execute {
+                  if (foregroundActive && socket === connection && activeProfile == p) {
+                    sendPacketSync(DirectStreamProtocol.MSG_UNLOCK_SESSION, payload)
+                  }
+                }
+              }
+            }
+          }
           DirectStreamProtocol.MSG_SCREEN_PICKER_RESULT -> {
             runCatching { ScreenPickerProtocol.parse(pkt.payload) }.onSuccess { response ->
               val current = _screenPickerState.value

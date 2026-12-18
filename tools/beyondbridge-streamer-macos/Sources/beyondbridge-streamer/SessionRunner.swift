@@ -996,13 +996,18 @@ final class StreamServerRuntime {
 
                 case MsgType.unlockSession.rawValue:
                     if self.sessionMode == .loginWindow { continue }
+                    guard SessionState.current(mode: self.sessionMode).isLockedOrPreLogin else {
+                        unlockManager.observeUnlockedDesktop()
+                        continue
+                    }
                     if !body.isEmpty {
                         state.lock.lock()
                         let alreadyPending = state.automaticUnlockPending
                         if !alreadyPending {
+                            state.startedLockedOrPreLogin = true
                             state.unlockTransition.begin(nowNs: DispatchTime.now().uptimeNanoseconds,
                                 passwordBytes: body.count, loginWindow: false)
-                            if state.startedLockedOrPreLogin { state.configDirty = true }
+                            state.configDirty = true
                         }
                         state.lock.unlock()
                         if alreadyPending { continue }
@@ -1021,6 +1026,15 @@ final class StreamServerRuntime {
                     if let geom, let contacts = StreamProtocol.parseTouchFrame(body) {
                         input.injectTouchFrame(geometry: geom, contacts: contacts)
                         caretProbe.notifyInputActivity()
+                    }
+
+                case MsgType.lockStateRequest.rawValue:
+                    if body.count == 8 {
+                        let locked = SessionState.current(mode: self.sessionMode).isLockedOrPreLogin
+                        if !locked { unlockManager.observeUnlockedDesktop() }
+                        var response = body
+                        response.append(self.sessionMode == .loginWindow ? 2 : locked ? 1 : 0)
+                        _ = sendPacket(MsgType.lockStateResult.rawValue, response)
                     }
 
                 default:
@@ -1142,6 +1156,9 @@ final class StreamServerRuntime {
             }
             if nowNs >= lastLockCheckNs, (nowNs - lastLockCheckNs) >= 250_000_000 {
                 lastLockCheckNs = nowNs
+                if !SessionState.current(mode: self.sessionMode).isLockedOrPreLogin {
+                    unlockManager.observeUnlockedDesktop()
+                }
                 if curCfg.redirectAudio && self.sessionMode != .loginWindow && !startedLocked && !usingFallback {
                     audioMuteGuard.syncActiveEndpoints()
                 }

@@ -14,6 +14,7 @@ public enum MsgType: UInt8, Sendable {
     case sessionEnded = 0x0B
     case cursorMetrics = 0x0C
     case screenPickerResult = 0x0D
+    case lockStateResult = 0x0E
 
     case hello = 0x10
     case setVideoConfig = 0x11
@@ -29,6 +30,7 @@ public enum MsgType: UInt8, Sendable {
     case textInput = 0x1B
     case touchInput = 0x1C
     case screenPickerRequest = 0x1D
+    case lockStateRequest = 0x1E
     case auth = 0x1F
 }
 
