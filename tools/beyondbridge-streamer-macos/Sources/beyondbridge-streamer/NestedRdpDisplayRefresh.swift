@@ -145,12 +145,12 @@ final class NestedRdpDisplayRefresh {
             let nudged = CGSize(width: max(100, rect.width - 2), height: max(100, rect.height - 2))
             guard isCurrent(request), isSameFocusedWindow(window, app: app, pid: pid), setSize(nudged, window: window) else { finish(request); return }
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) { [self] in
-                // Don't overwrite a user resize, focus change, or fullscreen action.
-                guard !isClosing, isSameFocusedWindow(window, app: app, pid: pid), !isFullScreen(window),
+                // Undo only our own nudge, never a user resize or fullscreen action.
+                guard !isClosing, !SessionState.current().isLockedOrPreLogin, !isFullScreen(window),
                       let current = windowRect(window), abs(current.width - nudged.width) < 1,
                       abs(current.height - nudged.height) < 1 else { finish(request); return }
                 let bounds = CGDisplayBounds(displayID)
-                let restored = CGSize(width: min(rect.width, max(100, bounds.width)),
+                let restored = !folded || !isSameFocusedWindow(window, app: app, pid: pid) ? rect.size : CGSize(width: min(rect.width, max(100, bounds.width)),
                                       height: min(rect.height, max(100, bounds.height)))
                 guard setSize(restored, window: window) else { finish(request); return }
                 awaitWindow(window, app: app, pid: pid, fullscreen: false, budget: 0.35) { [self] stable in
@@ -163,7 +163,16 @@ final class NestedRdpDisplayRefresh {
 
     private func restoreFullscreen(window: AXUIElement, app: AXUIElement, pid: pid_t,
                                    displayID: CGDirectDisplayID, request: UInt64, retry: Bool) {
-        guard !isClosing, !SessionState.current().isLockedOrPreLogin, isSameFocusedWindow(window, app: app, pid: pid) else { finish(request); return }
+        guard !isClosing, !SessionState.current().isLockedOrPreLogin else { finish(request); return }
+        // Space animations may temporarily remove AX focus. Never target a replacement window.
+        guard isSameFocusedWindow(window, app: app, pid: pid) else {
+            if retry {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { [self] in
+                    restoreFullscreen(window: window, app: app, pid: pid, displayID: displayID, request: request, retry: false)
+                }
+            } else { finish(request) }
+            return
+        }
         let ok = isFullScreen(window)
             || AXUIElementSetAttributeValue(window, "AXFullScreen" as CFString, kCFBooleanTrue) == .success
         if ok {
