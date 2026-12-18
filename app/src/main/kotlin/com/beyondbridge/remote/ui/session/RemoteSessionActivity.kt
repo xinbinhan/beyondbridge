@@ -319,15 +319,17 @@ class RemoteSessionActivity : ComponentActivity() {
   private val screenPickerVisible = mutableStateOf(false)
   private val screenSwitchCover = mutableStateOf<Bitmap?>(null)
   private var screenSwitchCoverGeneration = 0L
+  private var screenSwitchTargetFullscreen = false
 
   private fun clearScreenSwitchCover() {
     screenSwitchCoverGeneration++
     screenSwitchCover.value = null
   }
 
-  private fun selectScreenWithCover(display: Long, space: String) {
+  private fun selectScreenWithCover(display: Long, space: String, fullscreen: Boolean) {
     if (screenSwitchCover.value != null) return
     val generation = ++screenSwitchCoverGeneration
+    screenSwitchTargetFullscreen = fullscreen
     captureFullscreenSnapshotForFloating { bitmap ->
       if (generation != screenSwitchCoverGeneration || isFinishing ||
         engine.sessionState.value !is RdpSessionState.Connected) return@captureFullscreenSnapshotForFloating
@@ -339,6 +341,26 @@ class RemoteSessionActivity : ComponentActivity() {
       }, 8_000L)
     }
   }
+  private fun settleFullscreenSwitchCover(generation: Long) {
+    val gate = ScreenSwitchFrameGate(SystemClock.elapsedRealtime())
+    fun sample() {
+      if (generation != screenSwitchCoverGeneration || screenSwitchCover.value == null) return
+      captureFullscreenSnapshotForFloating { bitmap ->
+        if (generation != screenSwitchCoverGeneration) {
+          bitmap?.recycle()
+          return@captureFullscreenSnapshotForFloating
+        }
+        val letterboxed = bitmap?.let { frame ->
+          runCatching { hasScreenSwitchLetterbox(frame.width, frame.height, frame::getPixel) }.getOrNull()
+        }
+        bitmap?.recycle()
+        if (gate.shouldRelease(SystemClock.elapsedRealtime(), letterboxed)) clearScreenSwitchCover()
+        else mainHandler.postDelayed({ sample() }, 120L)
+      }
+    }
+    mainHandler.postDelayed({ sample() }, 150L)
+  }
+
   private val mainHandler = Handler(Looper.getMainLooper())
   private var viewerViewportWidth = 0
   private var viewerViewportHeight = 0
@@ -569,9 +591,13 @@ class RemoteSessionActivity : ComponentActivity() {
           if (screenPicker.selected) {
             screenPickerVisible.value = false
             val generation = screenSwitchCoverGeneration
-            mainHandler.postDelayed({
-              if (generation == screenSwitchCoverGeneration) clearScreenSwitchCover()
-            }, 150L)
+            if (screenSwitchTargetFullscreen && screenSwitchCover.value != null) {
+              settleFullscreenSwitchCover(generation)
+            } else {
+              mainHandler.postDelayed({
+                if (generation == screenSwitchCoverGeneration) clearScreenSwitchCover()
+              }, 150L)
+            }
             engine.dismissScreenPicker()
           }
         }
@@ -585,7 +611,8 @@ class RemoteSessionActivity : ComponentActivity() {
             state = screenPicker,
             onDismiss = { screenPickerVisible.value = false; engine.dismissScreenPicker() },
             onRefresh = { engine.requestScreenPicker() },
-            onSelect = { display, space -> if (!isEffectiveViewOnly()) selectScreenWithCover(display, space) },
+            onSelect = { display, space -> if (!isEffectiveViewOnly()) selectScreenWithCover(display, space,
+              screenPicker.groups.firstOrNull { it.id == display }?.items?.firstOrNull { it.id == space }?.kind == "fullscreen") },
             onNext = {
               screenPickerVisible.value = false
               engine.dismissScreenPicker()
