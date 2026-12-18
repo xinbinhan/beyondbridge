@@ -85,6 +85,8 @@ class DirectStreamEngine(
   private val _screenPickerState = MutableStateFlow(ScreenPickerState())
   internal val screenPickerState: StateFlow<ScreenPickerState> = _screenPickerState.asStateFlow()
   private val screenPickerGeneration = AtomicLong(0)
+  private val screenPreviewCache = ScreenPickerPreviewCache(File(appContext.cacheDir, "screen-previews"))
+  @Volatile private var screenPreviewCacheKey = ""
   @Volatile private var cachedScreenPickerGroups: List<ScreenPickerGroup> = emptyList()
   @Volatile private var pendingScreenPickerTarget: Pair<String, Pair<Long, String>?> = "" to null
 
@@ -427,6 +429,11 @@ class DirectStreamEngine(
     }
     val gen = ioGeneration.incrementAndGet()
     activeProfile = profile
+    val previewKey = profile.id + "|" + profile.peerCertFingerprint + "|" + profile.directCertFingerprint
+    if (screenPreviewCacheKey != previewKey) {
+      cachedScreenPickerGroups = emptyList()
+      screenPreviewCacheKey = previewKey
+    }
     val isAutoSwitch = isAutoFailover && preferredTunnelRoute.isNotBlank()
     _connectionStats.value = ConnectionStats(
       targetBitrateMbps = profile.targetBitrateMbps,
@@ -717,7 +724,6 @@ class DirectStreamEngine(
     outStream = null
     releaseDecoder()
 
-    cachedScreenPickerGroups = emptyList()
     pendingResumeLockQuery = 0L
     lastResumeLockQueryMs = -5_000L
     dismissScreenPicker()
@@ -1539,13 +1545,20 @@ class DirectStreamEngine(
               val current = _screenPickerState.value
               if (response.requestId == current.requestId && response.requestId == "screen-${screenPickerGeneration.get()}") {
                 val target = pendingScreenPickerTarget.takeIf { it.first == response.requestId }?.second
-                var groups = response.groups.ifEmpty { current.groups }
+                val cacheKey = screenPreviewCacheKey
+                val previous = cachedScreenPickerGroups.ifEmpty { screenPreviewCache.read(cacheKey) }
+                var groups = if (response.groups.isNotEmpty()) {
+                  ScreenPickerPreviewMerge.merge(response.groups, previous)
+                } else if (response.selected || response.error != null) current.groups else emptyList()
                 if (response.selected && target != null) {
                   groups = groups.map { group -> group.copy(items = group.items.map { item ->
                     item.copy(isCurrent = group.id == target.first && item.id == target.second)
                   }) }
                 }
-                if (_screenPickerState.compareAndSet(current, response.copy(groups = groups))) cachedScreenPickerGroups = groups
+                if (_screenPickerState.compareAndSet(current, response.copy(groups = groups))) {
+                  cachedScreenPickerGroups = groups
+                  if (cacheKey == screenPreviewCacheKey) screenPreviewCache.write(cacheKey, groups)
+                }
               }
             }.onFailure {
               val current = _screenPickerState.value
