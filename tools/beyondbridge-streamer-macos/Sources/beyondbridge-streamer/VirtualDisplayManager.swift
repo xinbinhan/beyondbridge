@@ -425,6 +425,7 @@ final class MacVirtualDisplayManager {
     private var savedPhysicalOrigins: [BeyondBridgeMacDisplayOriginEntry] = []
     private var savedPhysicalPrimaryID: CGDirectDisplayID = 0
     private var activeSpec: VirtualDisplaySpec?
+    private let nestedRdpDisplayRefresh = NestedRdpDisplayRefresh()
     private var activeExtendMode = false
     private var activeExtendPlacement: ExtendPlacement = .right
     private var activePrivacyMode = false
@@ -587,6 +588,7 @@ final class MacVirtualDisplayManager {
         lock.lock()
         let existing = bridge
         let wasExtend = activeExtendMode
+        let previousSpec = activeSpec
         lock.unlock()
 
         let newlyCreated = !(existing?.isActive ?? false)
@@ -778,6 +780,11 @@ final class MacVirtualDisplayManager {
             }
         )
 
+        if NestedRdpDisplayPolicy.needsRefresh(previous: previousSpec, next: spec,
+            newlyCreated: newlyCreated, extendDisplay: extendDisplay, manageWindows: manageWindows) {
+            nestedRdpDisplayRefresh.schedule(displayID: did)
+        }
+
         fputs("[vdd] ✅ active id=\(did) stream=\(spec.streamWidth)x\(spec.streamHeight) logical=\(spec.logicalWidth)x\(spec.logicalHeight) hiDPI=\(spec.hiDPI) @\(spec.fps)Hz extend=\(extendDisplay) privacy=\(effPrivacy) headless=\(headlessFallback) main=\(CGMainDisplayID()) bounds=\(finalBounds)\n", stdout)
         fflush(stdout)
         return (did, spec, finalBounds)
@@ -962,6 +969,7 @@ final class MacVirtualDisplayManager {
     }
 
     func deactivate(permanently: Bool = false) {
+        nestedRdpDisplayRefresh.cancel()
         removeTopologyObserver()
         curtain.close(permanently: permanently)
         inputGuard.stop()
