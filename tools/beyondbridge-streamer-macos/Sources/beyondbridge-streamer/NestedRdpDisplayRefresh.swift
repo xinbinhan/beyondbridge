@@ -139,8 +139,19 @@ final class NestedRdpDisplayRefresh {
             if folded, isCurrent(request),
                isSameFocusedWindow(window, app: app, pid: pid),
                AXUIElementSetAttributeValue(window, "AXFullScreen" as CFString, kCFBooleanFalse) == .success {
-                awaitWindow(window, app: app, pid: pid, fullscreen: false, budget: 0.7) { [self] _ in
-                    restoreFullscreen(window: window, app: app, pid: pid, displayID: displayID, request: request, retry: true)
+                awaitWindow(window, app: app, pid: pid, fullscreen: false, budget: 0.7) { [self] settled in
+                    let restore = { [self] in
+                        restoreFullscreen(window: window, app: app, pid: pid, displayID: displayID, request: request, retry: true)
+                    }
+                    guard spaceChange, settled, isCurrent(request), !isClosing,
+                          !SessionState.current().isLockedOrPreLogin,
+                          isSameFocusedWindow(window, app: app, pid: pid), !isFullScreen(window),
+                          let target = NestedRdpDisplayPolicy.portraitWindowSize(display: bounds.size),
+                          CGDisplayBounds(displayID) == bounds, setSize(target, window: window) else { restore(); return }
+                    awaitWindow(window, app: app, pid: pid, fullscreen: false, budget: 0.35) { stable in
+                        fputs("[nested-rdp-display] portrait window resized before fullscreen stable=\(stable)\n", stderr)
+                        restore()
+                    }
                 }
                 return
             }

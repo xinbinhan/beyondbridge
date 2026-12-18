@@ -21,6 +21,15 @@ final class NestedRdpDisplayPolicyTests: XCTestCase {
         XCTAssertFalse(refresh(true, true, true, 2480))
     }
 
+    func testPortraitIntermediateWindowFitsCurrentDisplay() throws {
+        let display = CGSize(width: 670, height: 1570)
+        let target = try XCTUnwrap(NestedRdpDisplayPolicy.portraitWindowSize(display: display))
+        XCTAssertLessThan(target.width, display.width)
+        XCTAssertLessThan(target.height, display.height)
+        XCTAssertEqual(target.width / target.height, display.width / display.height, accuracy: 0.002)
+        XCTAssertNil(NestedRdpDisplayPolicy.portraitWindowSize(display: CGSize(width: 2480, height: 2200)))
+    }
+
     private func spec(_ width: Int, _ height: Int, fps: Int = 60) -> VirtualDisplaySpec {
         VirtualDisplaySpec(streamWidth: width, streamHeight: height, logicalWidth: width,
                            logicalHeight: height, hiDPI: false, fps: fps)

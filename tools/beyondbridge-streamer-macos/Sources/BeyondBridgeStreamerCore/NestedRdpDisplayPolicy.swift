@@ -1,6 +1,11 @@
 import Foundation
 
 public enum NestedRdpDisplayPolicy {
+    public static func portraitWindowSize(display: CGSize) -> CGSize? {
+        guard display.width >= 160, display.height > display.width * 1.8 else { return nil }
+        return CGSize(width: floor(display.width * 0.9), height: floor(display.height * 0.9))
+    }
+
     public static func refreshAfterSpaceChange(moved: Bool, fullscreen: Bool, virtual: Bool,
                                                width: Int, height: Int) -> Bool {
         moved && fullscreen && virtual && width > 0 && Double(height) > Double(width) * 1.8
