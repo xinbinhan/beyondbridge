@@ -131,8 +131,25 @@ final class NestedRdpDisplayRefresh {
             if folded, isCurrent(request),
                isSameFocusedWindow(window, app: app, pid: pid),
                AXUIElementSetAttributeValue(window, "AXFullScreen" as CFString, kCFBooleanFalse) == .success {
-                awaitWindow(window, app: app, pid: pid, fullscreen: false, budget: 0.7) { [self] _ in
-                    restoreFullscreen(window: window, app: app, pid: pid, displayID: displayID, request: request, retry: true)
+                awaitWindow(window, app: app, pid: pid, fullscreen: false, budget: 0.75) { [self] settled in
+                    let restore = { [self] in
+                        restoreFullscreen(window: window, app: app, pid: pid, displayID: displayID, request: request, retry: true)
+                    }
+                    // A Space transition may briefly report the old inner-screen frame.
+                    // Give Windows App a distinct portrait resize before native fullscreen.
+                    guard settled, isCurrent(request), !isClosing,
+                          !SessionState.current().isLockedOrPreLogin,
+                          isSameFocusedWindow(window, app: app, pid: pid), !isFullScreen(window),
+                          CGDisplayIsActive(displayID) != 0, CGDisplayBounds(displayID) == bounds,
+                          let current = windowRect(window),
+                          let target = NestedRdpDisplayPolicy.intermediateSize(current: current.size, display: bounds.size),
+                          setSize(target, window: window) else { restore(); return }
+                    awaitWindow(window, app: app, pid: pid, fullscreen: false, budget: 0.45,
+                                expectedSize: target) { [self] stable in
+                        let actual = windowRect(window)?.size ?? .zero
+                        fputs("[nested-rdp-display] portrait resize target=\(target) actual=\(actual) stable=\(stable)\n", stderr)
+                        restore()
+                    }
                 }
                 return
             }
@@ -197,20 +214,30 @@ final class NestedRdpDisplayRefresh {
     }
 
     private func awaitWindow(_ window: AXUIElement, app: AXUIElement, pid: pid_t,
-                             fullscreen: Bool, budget: Double, expectedBounds: CGRect? = nil,
+                             fullscreen: Bool, budget: Double, expectedBounds: CGRect? = nil, expectedSize: CGSize? = nil,
                              done: @escaping (Bool) -> Void) {
         let deadline = DispatchTime.now().uptimeNanoseconds + UInt64(budget * 1_000_000_000)
         var stability = NestedRdpWindowStability()
         func poll() {
-            guard !isClosing, isSameFocusedWindow(window, app: app, pid: pid) else { done(false); return }
+            guard !isClosing else { done(false); return }
+            guard isSameFocusedWindow(window, app: app, pid: pid) else {
+                stability = NestedRdpWindowStability()
+                if DispatchTime.now().uptimeNanoseconds >= deadline { done(false) }
+                else { DispatchQueue.main.asyncAfter(deadline: .now() + 0.04) { poll() } }
+                return
+            }
             let now = DispatchTime.now().uptimeNanoseconds
             let frame = windowRect(window)
+            let sizeMatches = expectedSize.map { size in
+                frame.map { abs($0.width - size.width) < 2 && abs($0.height - size.height) < 2 } ?? false
+            } ?? true
+            if frame == nil { stability = NestedRdpWindowStability() }
             let fits = expectedBounds.map { bounds in
                 frame.map { abs($0.width - bounds.width) < 4 && abs($0.height - bounds.height) < 4
                     && abs($0.minX - bounds.minX) < 4 && abs($0.minY - bounds.minY) < 4 } ?? false
             } ?? true
             if let rect = frame, stability.observe(x: rect.minX, y: rect.minY,
-                width: fits ? rect.width : 0, height: rect.height, fullscreen: isFullScreen(window),
+                width: fits && sizeMatches ? rect.width : 0, height: rect.height, fullscreen: isFullScreen(window),
                 expectedFullscreen: fullscreen, nowNs: now) {
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) { done(true) }
             } else if now >= deadline { done(false) }

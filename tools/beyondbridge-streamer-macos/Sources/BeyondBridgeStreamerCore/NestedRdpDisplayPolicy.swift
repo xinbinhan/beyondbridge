@@ -1,6 +1,13 @@
 import Foundation
 
 public enum NestedRdpDisplayPolicy {
+    public static func intermediateSize(current: CGSize, display: CGSize) -> CGSize? {
+        guard display.width >= 160, display.height > display.width * 1.8 else { return nil }
+        // Leave room for the menu bar and Dock, and avoid a no-op AX resize.
+        let factor: CGFloat = abs(current.width - floor(display.width * 0.90)) < 2 ? 0.85 : 0.90
+        return CGSize(width: floor(display.width * factor), height: floor(display.height * factor))
+    }
+
     public static func enteringOuterScreen(previous: VirtualDisplaySpec?, next: VirtualDisplaySpec) -> Bool {
         guard let previous else { return false }
         return Double(previous.streamHeight) <= Double(previous.streamWidth) * 1.8
