@@ -9,8 +9,8 @@ final class OriginalWindowLayout {
         let frame: CGRect
         let screen: CGDirectDisplayID
         let screenBounds: CGRect
-        let fullscreen: Bool
-        let minimized: Bool
+        let fullscreen: Bool?
+        let minimized: Bool?
     }
     private var captured = false // Main queue only.
     private var entries: [Entry] = []
@@ -49,8 +49,8 @@ final class OriginalWindowLayout {
                         return max(0, a.width * a.height) < max(0, b.width * b.height)
                     }), frame.intersects(screen.1) else { continue }
                     entries.append(Entry(window: window, frame: frame, screen: screen.0, screenBounds: screen.1,
-                        fullscreen: (value(window, "AXFullScreen") as? Bool) == true,
-                        minimized: (value(window, kAXMinimizedAttribute) as? Bool) == true))
+                        fullscreen: value(window, "AXFullScreen") as? Bool,
+                        minimized: value(window, kAXMinimizedAttribute) as? Bool))
                 }
             }
             fputs("[window-layout] captured original window states count=\(entries.count)\n", stderr)
@@ -74,7 +74,8 @@ final class OriginalWindowLayout {
                     let bounds = CGDisplayBounds(screen)
                     let currentlyFull = (value(entry.window, "AXFullScreen") as? Bool) == true
                     // Exit a changed fullscreen workspace before placing the window.
-                    if currentlyFull && (!entry.fullscreen || !(rect(entry.window)?.intersects(bounds) ?? false)) {
+                    if let originalFull = entry.fullscreen,
+                        currentlyFull && (!originalFull || !(rect(entry.window)?.intersects(bounds) ?? false)) {
                         _ = AXUIElementSetAttributeValue(entry.window, "AXFullScreen" as CFString, kCFBooleanFalse)
                         continue
                     }
@@ -86,12 +87,14 @@ final class OriginalWindowLayout {
                             _ = AXUIElementSetAttributeValue(entry.window, kAXSizeAttribute as CFString, s)
                             _ = AXUIElementSetAttributeValue(entry.window, kAXPositionAttribute as CFString, p)
                         }
-                        if entry.fullscreen {
+                        if entry.fullscreen == true {
                             _ = AXUIElementSetAttributeValue(entry.window, "AXFullScreen" as CFString, kCFBooleanTrue)
                         }
                     }
-                    _ = AXUIElementSetAttributeValue(entry.window, kAXMinimizedAttribute as CFString,
-                        entry.minimized ? kCFBooleanTrue : kCFBooleanFalse)
+                    if let minimized = entry.minimized {
+                        _ = AXUIElementSetAttributeValue(entry.window, kAXMinimizedAttribute as CFString,
+                            minimized ? kCFBooleanTrue : kCFBooleanFalse)
+                    }
                 }
                 if remaining > 0 && DispatchTime.now().uptimeNanoseconds < deadline {
                     DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { pass(remaining - 1) }
