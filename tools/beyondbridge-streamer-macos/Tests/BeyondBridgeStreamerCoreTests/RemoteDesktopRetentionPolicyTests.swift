@@ -1,6 +1,14 @@
 import XCTest
 @testable import BeyondBridgeStreamerCore
 final class RemoteDesktopRetentionPolicyTests: XCTestCase {
+    func testLockedAquaReconnectKeepsExistingDesktopWhilePhysicalScreenIsCaptured() {
+        XCTAssertTrue(RemoteDesktopRetentionPolicy.keepDisplayDuringUnlock(aqua: true, locked: true, displayID: 42, extended: false))
+        XCTAssertFalse(RemoteDesktopRetentionPolicy.keepDisplayDuringUnlock(aqua: false, locked: true, displayID: 42, extended: false))
+        XCTAssertFalse(RemoteDesktopRetentionPolicy.keepDisplayDuringUnlock(aqua: true, locked: false, displayID: 42, extended: false))
+        XCTAssertFalse(RemoteDesktopRetentionPolicy.keepDisplayDuringUnlock(aqua: true, locked: true, displayID: 0, extended: false))
+        XCTAssertFalse(RemoteDesktopRetentionPolicy.keepDisplayDuringUnlock(aqua: true, locked: true, displayID: 42, extended: true))
+    }
+
     func testRetentionHasNoNetworkTimeoutAndEndsAtLocalTakeover() {
         XCTAssertTrue(RemoteDesktopRetentionPolicy.preserve(stopping: false, extended: false, aqua: true,
             displayID: 42, localMonitor: true, captureUncertain: false, localTakeover: false))

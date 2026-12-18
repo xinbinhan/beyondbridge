@@ -454,7 +454,12 @@ final class StreamServerRuntime {
                 if !wantVirtual {
                     // With physical privacy active, an inactive VDD must not stop the shared
                     // input guard during capture reinitialization or display-mode changes.
-                    if pickerPhysical == nil && (!physicalPrivacy || state.vddManager.currentDisplayID != 0) {
+                    let keepDesktopForUnlock = RemoteDesktopRetentionPolicy.keepDisplayDuringUnlock(
+                        aqua: self.sessionMode == .aqua, locked: lockedOrPreLogin,
+                        displayID: currentVirtualID, extended: curCfg.extendDisplay)
+                    if keepDesktopForUnlock {
+                        fputs("[desktop-retention] retaining display during physical unlock capture id=\(currentVirtualID)\n", stderr)
+                    } else if pickerPhysical == nil && (!physicalPrivacy || currentVirtualID != 0) {
                         state.vddManager.deactivate()
                     }
                     let physicalIDs = MacVirtualDisplayManager.activePhysicalDisplayIDs()
@@ -1287,6 +1292,7 @@ final class StreamServerRuntime {
             extended: state.cfg.extendDisplay, aqua: sessionMode == .aqua,
             displayID: desktopManager.currentDisplayID, localMonitor: localDesktop.available,
             captureUncertain: ScreenCapturer.requiresProcessRecycle, localTakeover: state.restoringLocally)
+        fputs("[desktop-retention] disconnect preserve=\(state.preserveDesktop) local=\(state.restoringLocally) display=\(desktopManager.currentDisplayID) monitor=\(localDesktop.available) recycle=\(ScreenCapturer.requiresProcessRecycle)\n", stderr)
         state.teardownAll()
         input.releaseAllModifiers()
 
