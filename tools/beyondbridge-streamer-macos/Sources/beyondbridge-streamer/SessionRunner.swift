@@ -58,11 +58,15 @@ private final class ActiveSessionContext {
     var automaticUnlockFailed: Bool { unlockTransition.requiresManualInput }
     var lastCursorRefHeightPx: UInt16 = 0
     var lastHostScalePercent: UInt16 = 0
-    let vddManager = MacVirtualDisplayManager()
+    let vddManager: MacVirtualDisplayManager
+    var preserveDesktop = false
+    var localTakeover: (() -> Bool)?
+    var restoringLocally = false
     let physicalCurtain = PrivacyCurtainController()
     let physicalModes = PhysicalDisplayModeManager()
 
-    init(cfg: StreamSessionConfig) {
+    init(cfg: StreamSessionConfig, vddManager: MacVirtualDisplayManager) {
+        self.vddManager = vddManager
         self.cfg = cfg
         self.usedPrivacyScreen = cfg.privacyScreen
     }
@@ -70,6 +74,7 @@ private final class ActiveSessionContext {
     func shouldStop(globalShutdown: () -> Bool) -> Bool {
         lock.lock()
         defer { lock.unlock() }
+        if localTakeover?() == true { restoringLocally = true; return true }
         return stopSession || globalShutdown()
     }
 
@@ -112,7 +117,8 @@ private final class ActiveSessionContext {
         let privacy = cfg.privacyScreen
         lock.unlock()
         physicalModes.restoreAll(privacyCurtain: privacy ? physicalCurtain : nil)
-        vddManager.deactivate(permanently: true)
+        if preserveDesktop && !restoringLocally { vddManager.suspendForReconnect() }
+        else { vddManager.deactivate(permanently: true) }
         physicalCurtain.close(permanently: true)
         physicalModes.releasePrivacyTransition()
         fputs("[privacy-cleanup] session teardown completed\n", stderr)
@@ -122,6 +128,9 @@ private final class ActiveSessionContext {
 
 final class StreamServerRuntime {
     private var recycleAfterPrivacySession = false
+    private var retainedDesktop = false
+    private var desktopManager = MacVirtualDisplayManager()
+    private let localDesktop = LocalDesktopTakeover()
     private let listenAddr: String
     private let requiredAuthToken: String?
     private let sessionMode: StreamSessionMode
@@ -155,12 +164,21 @@ final class StreamServerRuntime {
         fputs("[main] listening on \(listenAddr)\n", stdout)
         fflush(stdout)
 
+        localDesktop.start()
+        defer { localDesktop.stop(); desktopManager.deactivate(permanently: true) }
         while !shutdownFlag() {
+            if retainedDesktop && localDesktop.shouldRestore {
+                desktopManager.deactivate(permanently: true)
+                desktopManager = MacVirtualDisplayManager()
+                retainedDesktop = false
+                localDesktop.reset()
+                fputs("[desktop-retention] restored original layout for local user\n", stderr)
+            }
             guard let clientFD = SocketIO.acceptClient(listenerFD: listenerFD, timeoutMs: 250) else {
                 continue
             }
             handleClient(clientFD: clientFD)
-            if recycleAfterPrivacySession || ScreenCapturer.requiresProcessRecycle {
+            if (recycleAfterPrivacySession && !retainedDesktop) || ScreenCapturer.requiresProcessRecycle {
                 fputs("[privacy-cleanup] exiting cleaned-up helper: usedPrivacy=\(recycleAfterPrivacySession) captureStopUncertain=\(ScreenCapturer.requiresProcessRecycle); releasing remaining WindowServer resources\n", stderr)
                 fflush(stderr)
                 return
@@ -242,6 +260,12 @@ final class StreamServerRuntime {
             return
         }
 
+        if retainedDesktop && initialCfg.extendDisplay {
+            desktopManager.deactivate(permanently: true)
+            desktopManager = MacVirtualDisplayManager()
+            retainedDesktop = false
+            localDesktop.reset()
+        }
         let input = InputInjector()
         input.ensureAccessibilityWarningLogged()
         let powerGuard = DisplayPowerGuard()
@@ -255,13 +279,17 @@ final class StreamServerRuntime {
         let cursor = CursorTracker()
         let caretProbe = CaretProbeSession()
         defer { caretProbe.stop() }
-        let state = ActiveSessionContext(cfg: initialCfg)
+        if !retainedDesktop { localDesktop.reset() }
+        let state = ActiveSessionContext(cfg: initialCfg, vddManager: desktopManager)
+        state.localTakeover = { [self] in localDesktop.shouldRestore }
         defer {
             state.teardownAll()
             state.lock.lock()
             let usedPrivacy = state.usedPrivacyScreen
             state.lock.unlock()
             if usedPrivacy { recycleAfterPrivacySession = true }
+            retainedDesktop = state.preserveDesktop && !state.restoringLocally
+            if !retainedDesktop { desktopManager = MacVirtualDisplayManager() }
         }
         state.unlockTransition.begin(nowNs: DispatchTime.now().uptimeNanoseconds,
             passwordBytes: pendingUnlockPw?.count ?? 0, loginWindow: sessionMode == .loginWindow)
@@ -1241,7 +1269,7 @@ final class StreamServerRuntime {
 
         state.lock.lock()
         state.stopSession = true
-        let shouldLock = SessionDisconnectPolicy.shouldLock(explicitLock: state.explicitDisconnectLock,
+        let shouldLock = !state.restoringLocally && SessionDisconnectPolicy.shouldLock(explicitLock: state.explicitDisconnectLock,
             lockOnDisconnect: state.cfg.lockOnDisconnect, extend: state.cfg.extendDisplay,
             extendDisconnect: state.explicitExtendDisconnect, loginWindow: self.sessionMode == .loginWindow,
             serviceStopping: shutdownFlag())
@@ -1252,6 +1280,10 @@ final class StreamServerRuntime {
         caretProbe.stop()
         audioMuteGuard.restoreAll()
         spaceSwitcher.cancel()
+        state.preserveDesktop = RemoteDesktopRetentionPolicy.preserve(stopping: shutdownFlag(),
+            extended: state.cfg.extendDisplay, aqua: sessionMode == .aqua,
+            displayID: desktopManager.currentDisplayID, localMonitor: localDesktop.available,
+            captureUncertain: ScreenCapturer.requiresProcessRecycle, localTakeover: state.restoringLocally)
         state.teardownAll()
         input.releaseAllModifiers()
 

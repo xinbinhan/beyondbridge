@@ -974,6 +974,15 @@ final class MacVirtualDisplayManager {
         }
     }
 
+    func suspendForReconnect() {
+        nestedRdpDisplayRefresh.cancel()
+        removeTopologyObserver()
+        curtain.close()
+        inputGuard.stop()
+        lock.lock(); activePrivacyMode = false; lock.unlock()
+        fputs("[desktop-retention] preserved virtual desktop for reconnect\n", stderr)
+    }
+
     func deactivate(permanently: Bool = false) {
         nestedRdpDisplayRefresh.cancel(abandonInFlight: permanently)
         removeTopologyObserver()
