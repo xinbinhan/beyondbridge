@@ -18,11 +18,13 @@ final class SpaceSwitcher {
     private var cancelled = false
     private var pending = false
     private let input: InputInjector
+    private let refreshFullscreen: (UInt32) -> Void
     private let switchDisplay: (UInt32) -> Void
     private let skyLight = dlopen("/System/Library/PrivateFrameworks/SkyLight.framework/SkyLight", RTLD_LAZY)
 
-    init(input: InputInjector, switchDisplay: @escaping (UInt32) -> Void) {
+    init(input: InputInjector, refreshFullscreen: @escaping (UInt32) -> Void, switchDisplay: @escaping (UInt32) -> Void) {
         self.input = input
+        self.refreshFullscreen = refreshFullscreen
         self.switchDisplay = switchDisplay
     }
 
@@ -88,12 +90,14 @@ final class SpaceSwitcher {
 
     @discardableResult
     private func move(steps: [Int], geometry: DisplayGeometryInfo) -> Bool {
+        var destination: UInt64?
         for direction in steps {
             guard !isCancelled, let before = snapshot(displayID: geometry.displayID),
                   let index = before.ids.firstIndex(of: before.current) else { return false }
             let targetIndex = index + direction
             guard before.ids.indices.contains(targetIndex) else { return false }
             let target = before.ids[targetIndex]
+            destination = target
             guard input.sendSpaceShortcut(direction: direction) else {
                 fputs("[spaces] 无法创建硬件键盘事件\n", stderr)
                 return false
@@ -113,6 +117,15 @@ final class SpaceSwitcher {
                 fputs("[spaces] 未确认桌面切换，请检查 Mission Control 的 Control+左右方向键快捷键\n", stderr)
                 return false
             }
+        }
+        // Only refresh the final destination, never Spaces visited en route.
+        let id = geometry.displayID
+        if !isCancelled, let destination, let final = snapshot(displayID: id),
+           NestedRdpDisplayPolicy.refreshAfterSpaceChange(moved: final.current == destination,
+               fullscreen: final.kinds[destination] == 4,
+               virtual: CGDisplayVendorNumber(id) == DisplayTopologyPolicy.virtualVendorID,
+               width: Int(geometry.streamWidth), height: Int(geometry.streamHeight)) {
+            refreshFullscreen(id)
         }
         fputs("[spaces] 桌面/全屏空间切换完成 display=\(geometry.displayID)\n", stderr)
         return true

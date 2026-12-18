@@ -425,6 +425,10 @@ final class MacVirtualDisplayManager {
     private var savedPhysicalOrigins: [BeyondBridgeMacDisplayOriginEntry] = []
     private var savedPhysicalPrimaryID: CGDirectDisplayID = 0
     private var activeSpec: VirtualDisplaySpec?
+    func refreshAfterSpaceChange(_ id: CGDirectDisplayID) {
+        nestedRdpDisplayRefresh.refreshBeforeCapture(displayID: id, folded: true, spaceChange: true)
+    }
+
     private let nestedRdpDisplayRefresh = NestedRdpDisplayRefresh()
     private let originalWindowLayout = OriginalWindowLayout()
     private var activeExtendMode = false

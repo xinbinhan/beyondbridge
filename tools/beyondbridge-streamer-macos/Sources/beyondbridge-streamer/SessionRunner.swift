@@ -286,7 +286,16 @@ final class StreamServerRuntime {
             state?.vddManager.inputGuard.stop()
             state?.requestStop()
         }
-        let spaceSwitcher = SpaceSwitcher(input: input) { target in
+        let spaceSwitcher = SpaceSwitcher(input: input, refreshFullscreen: { [weak state] id in
+            guard let state else { return }
+            state.lock.lock()
+            let allowed = !state.stopSession && !state.cfg.extendDisplay && !state.captureChanging &&
+                state.activeGeometry?.displayID == id
+            state.lock.unlock()
+            guard allowed else { return }
+            state.vddManager.refreshAfterSpaceChange(id)
+            state.lock.lock(); state.forceIDR = true; state.lock.unlock()
+        }) { target in
             state.lock.lock()
             if !state.cfg.extendDisplay && !state.stopSession {
                 state.selectedPhysicalDisplayID = target

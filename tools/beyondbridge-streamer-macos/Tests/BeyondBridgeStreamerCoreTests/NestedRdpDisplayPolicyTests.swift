@@ -9,14 +9,16 @@ final class NestedRdpDisplayPolicyTests: XCTestCase {
         XCTAssertFalse(NestedRdpDisplayPolicy.overlapsTarget(inner.offsetBy(dx: 1100, dy: 0), outer))
     }
 
-    func testIntermediatePortraitResizeIsDistinctAndPreservesAspect() throws {
-        let outer = CGSize(width: 670, height: 1570)
-        let inner = CGSize(width: 1417, height: 1257)
-        let size = try XCTUnwrap(NestedRdpDisplayPolicy.intermediateSize(current: inner, display: outer))
-        XCTAssertLessThan(size.width, outer.width)
-        XCTAssertEqual(size.width / size.height, outer.width / outer.height, accuracy: 0.002)
-        XCTAssertNotEqual(NestedRdpDisplayPolicy.intermediateSize(current: size, display: outer), size)
-        XCTAssertNil(NestedRdpDisplayPolicy.intermediateSize(current: outer, display: inner))
+    func testOnlyRefreshConfirmedOuterFullscreenDestination() {
+        func refresh(_ moved: Bool, _ full: Bool, _ virtual: Bool, _ width: Int) -> Bool {
+            NestedRdpDisplayPolicy.refreshAfterSpaceChange(moved: moved, fullscreen: full,
+                virtual: virtual, width: width, height: 2748)
+        }
+        XCTAssertTrue(refresh(true, true, true, 1172))
+        XCTAssertFalse(refresh(false, true, true, 1172))
+        XCTAssertFalse(refresh(true, false, true, 1172))
+        XCTAssertFalse(refresh(true, true, false, 1172))
+        XCTAssertFalse(refresh(true, true, true, 2480))
     }
 
     private func spec(_ width: Int, _ height: Int, fps: Int = 60) -> VirtualDisplaySpec {
