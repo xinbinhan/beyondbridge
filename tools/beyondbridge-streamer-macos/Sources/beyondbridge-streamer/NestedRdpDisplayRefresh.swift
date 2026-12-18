@@ -96,12 +96,6 @@ final class NestedRdpDisplayRefresh {
         return CGRect(origin: point, size: dimensions)
     }
 
-    private func setSize(_ size: CGSize, window: AXUIElement) -> Bool {
-        var size = size
-        guard let value = AXValueCreate(.cgSize, &size) else { return false }
-        return AXUIElementSetAttributeValue(window, kAXSizeAttribute as CFString, value) == .success
-    }
-
     private func refresh(displayID: CGDirectDisplayID, request: UInt64) {
         guard isCurrent(request), CGDisplayIsActive(displayID) != 0,
               !SessionState.current().isLockedOrPreLogin else { releaseCapture(request); return }
@@ -126,31 +120,12 @@ final class NestedRdpDisplayRefresh {
         let pid = running.processIdentifier
         let fullScreen = isFullScreen(window)
         inFlight = true
-        if fullScreen {
-            // Native fullscreen belongs to its Space. Toggling it during a display
-            // resize can leave Windows App's ordinary and fullscreen views out of sync.
-            awaitWindow(window, app: app, pid: pid, fullscreen: true, budget: 0.9,
-                        expectedBounds: CGDisplayBounds(displayID)) { [self] stable in
-                fputs("[nested-rdp-display] native fullscreen layout observed display=\(displayID) stable=\(stable)\n", stderr)
-                finish(request)
-            }
-        } else {
-            let nudged = CGSize(width: max(100, rect.width - 2), height: max(100, rect.height - 2))
-            guard setSize(nudged, window: window) else { finish(request); return }
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) { [self] in
-                // Don't overwrite a user resize, focus change, or fullscreen action.
-                guard !isClosing, isSameFocusedWindow(window, app: app, pid: pid), !isFullScreen(window),
-                      let current = windowRect(window), abs(current.width - nudged.width) < 1,
-                      abs(current.height - nudged.height) < 1 else { finish(request); return }
-                let bounds = CGDisplayBounds(displayID)
-                let restored = CGSize(width: min(rect.width, max(100, bounds.width)),
-                                      height: min(rect.height, max(100, bounds.height)))
-                guard setSize(restored, window: window) else { finish(request); return }
-                awaitWindow(window, app: app, pid: pid, fullscreen: false, budget: 0.35) { [self] stable in
-                    fputs("[nested-rdp-display] window ready before capture display=\(displayID) stable=\(stable)\n", stderr)
-                    finish(request)
-                }
-            }
+        // Windows App owns its ordinary/fullscreen presentation views. Observe
+        // their layout; never resize them or toggle a Space as a redraw workaround.
+        awaitWindow(window, app: app, pid: pid, fullscreen: fullScreen, budget: 0.9,
+                    expectedBounds: fullScreen ? CGDisplayBounds(displayID) : nil) { [self] stable in
+            fputs("[nested-rdp-display] native layout observed display=\(displayID) fullscreen=\(fullScreen) stable=\(stable)\n", stderr)
+            finish(request)
         }
     }
 

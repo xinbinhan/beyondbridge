@@ -1019,6 +1019,9 @@ final class MacVirtualDisplayManager {
             if app.processIdentifier == myPID || app.activationPolicy != .regular {
                 continue
             }
+            if preserveFullscreen && NestedRdpDisplayPolicy.isNestedRdpClient(app.bundleIdentifier) {
+                continue
+            }
             let appEl = AXUIElementCreateApplication(app.processIdentifier)
             var val: CFTypeRef?
             guard AXUIElementCopyAttributeValue(appEl, kAXWindowsAttribute as CFString, &val) == .success,
