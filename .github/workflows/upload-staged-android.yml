@@ -40,13 +40,16 @@ jobs:
           [[ "$EXPECTED_SHA" =~ ^[a-f0-9]{40}$ ]]
           [[ "$RELEASE_TAG" =~ ^android-v[0-9]+\.[0-9]+\.[0-9]+$ ]]
           gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID" > "$RUNNER_TEMP/source-run.json"
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID/jobs?per_page=100" > "$RUNNER_TEMP/source-jobs.json"
           gh api "repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID" > "$RUNNER_TEMP/draft.json"
           python3 - <<'PY'
           import json, os
           from pathlib import Path
           run=json.loads((Path(os.environ['RUNNER_TEMP'])/'source-run.json').read_text())
           draft=json.loads((Path(os.environ['RUNNER_TEMP'])/'draft.json').read_text())
-          assert run['conclusion']=='success' and run['head_sha']==os.environ['EXPECTED_SHA']
+          jobs=json.loads((Path(os.environ['RUNNER_TEMP'])/'source-jobs.json').read_text())['jobs']
+          assert any(j['name'].startswith('Android arm64-v8a (') and j['conclusion']=='success' for j in jobs)
+          assert run['head_sha']==os.environ['EXPECTED_SHA']
           assert run['name']=='Release Build & Publish' and run['event']=='workflow_dispatch'
           assert run['head_repository']['full_name']==os.environ['GITHUB_REPOSITORY']
           assert draft['draft'] is True and draft['tag_name']==os.environ['RELEASE_TAG']
