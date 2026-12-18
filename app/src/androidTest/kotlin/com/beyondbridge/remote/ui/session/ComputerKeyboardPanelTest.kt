@@ -66,6 +66,11 @@ class ComputerKeyboardPanelTest {
     fun savePicker(name: String) {
       val dir = File(InstrumentationRegistry.getInstrumentation().targetContext.getExternalFilesDir(null), "keyboard-previews").apply { mkdirs() }
       val bmp = rule.onNodeWithTag("screen-picker-content").captureToImage().asAndroidBitmap()
+      val density = InstrumentationRegistry.getInstrumentation().targetContext.resources.displayMetrics.density
+      val maxWidth = (if (landscape) 760 else 360) * 0.94f * density
+      val maxHeight = (if (landscape) 360 * 0.94f else 760 * 0.85f) * density
+      assertTrue("picker exceeds window width", bmp.width <= maxWidth + 2)
+      assertTrue("picker exceeds window height", bmp.height <= maxHeight + 2)
       File(dir, name).outputStream().use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
     }
     savePicker("screen-picker-portrait.png")

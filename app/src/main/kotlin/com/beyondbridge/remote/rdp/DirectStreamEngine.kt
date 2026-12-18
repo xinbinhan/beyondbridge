@@ -103,7 +103,7 @@ class DirectStreamEngine(
         _screenPickerState.value = state.copy(loading = false, selecting = false,
           error = if (displayId == null) "Mac 未返回屏幕列表，请更新被控端或重试" else "未确认切换完成，请刷新查看当前位置")
       }
-    }, if (displayId == null) 12_000L else 30_000L)
+    }, if (displayId == null) 12_000L else 65_000L)
   }
 
   fun dismissScreenPicker() {

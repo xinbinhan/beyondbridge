@@ -28,9 +28,9 @@ internal fun MacScreenPickerDialog(
   onSelect: (Long, String) -> Unit,
   onNext: () -> Unit,
 ) {
+  val configuration = LocalConfiguration.current
+  val compact = configuration.screenHeightDp < 480
   Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
-    val configuration = LocalConfiguration.current
-    val compact = configuration.screenHeightDp < 480
     Surface(
       modifier = Modifier.testTag("screen-picker-content")
         .widthIn(max = minOf(760f, configuration.screenWidthDp * 0.94f).dp).fillMaxWidth()
@@ -89,7 +89,7 @@ internal fun MacScreenPickerDialog(
                     else Text("暂无预览", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                   }
                   Text(item.title + if (item.isCurrent) " · 当前" else "", style = MaterialTheme.typography.bodyMedium)
-                  Text(if (bitmap == null) "点击即可切换" else if (item.previewState == "live") "当前预览" else "最近预览",
+                  Text(if (item.isCurrent) "正在显示" else if (bitmap == null) "点击即可切换" else if (item.previewState == "live") "当前预览" else "最近预览",
                     style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
               }
