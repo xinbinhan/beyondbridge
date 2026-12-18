@@ -36,9 +36,10 @@ final class ScreenPickerCatalog {
     private var cancelled = false
     private var busy = false
     private var previews: [String: String] = [:]
+    private var titles: [String: String] = [:]
     private var previewOrder: [String] = []
 
-    func cancel() { lock.lock(); cancelled = true; previews.removeAll(); lock.unlock() }
+    func cancel() { lock.lock(); cancelled = true; previews.removeAll(); titles.removeAll(); lock.unlock() }
 
     static func response(requestId: String, error: String? = nil, selected: Bool = false,
                          groups: [[String: Any]] = []) -> Data {
@@ -67,7 +68,9 @@ final class ScreenPickerCatalog {
                     CGDisplayIsActive($0.displayID) != 0 &&
                     (CGDisplayVendorNumber($0.displayID) != DisplayTopologyPolicy.virtualVendorID || $0.displayID == virtualDisplay)
                 }.sorted {
-                    if ($0.displayID == currentDisplay) != ($1.displayID == currentDisplay) { return $0.displayID == currentDisplay }
+                    if (CGDisplayIsBuiltin($0.displayID) != 0) != (CGDisplayIsBuiltin($1.displayID) != 0) {
+                        return CGDisplayIsBuiltin($0.displayID) != 0
+                    }
                     return $0.displayID < $1.displayID
                 }.prefix(8)
                 var groups: [[String: Any]] = []
@@ -84,7 +87,7 @@ final class ScreenPickerCatalog {
                     var spaces = Array(choices(id).prefix(16))
                     if spaces.isEmpty { spaces = [MacSpaceChoice(id: 0, title: "当前桌面", kind: "desktop", active: true)] }
                     var fresh: String?
-                    if #available(macOS 14.0, *), !privacy || ownApp != nil {
+                    if #available(macOS 14.0, *), !privacy || virtual || ownApp != nil {
                         let filter = ownApp.map { SCContentFilter(display: display, excludingApplications: [$0], exceptingWindows: []) }
                             ?? SCContentFilter(display: display, excludingWindows: [])
                         let config = SCStreamConfiguration()
@@ -99,17 +102,31 @@ final class ScreenPickerCatalog {
                         }
                     }
                     var items: [[String: Any]] = []
+                    let displayBounds = CGDisplayBounds(id)
+                    let displayArea = displayBounds.width * displayBounds.height
+                    let activeApplication = content.windows.filter { window in
+                        guard window.isOnScreen, window.windowLayer == 0,
+                              let app = window.owningApplication, app.processID != getpid() else { return false }
+                        let overlap = window.frame.intersection(displayBounds)
+                        return !overlap.isNull && overlap.width * overlap.height >= displayArea * 0.6
+                    }.max(by: { $0.frame.width * $0.frame.height < $1.frame.width * $1.frame.height })?.owningApplication?.applicationName
                     for space in spaces {
                         let key = "\(id):\(space.id)"
                         lock.lock()
-                        if space.active, let fresh {
-                            if previews[key] == nil { previewOrder.append(key) }
-                            previews[key] = fresh
-                            while previewOrder.count > 64 { previews.removeValue(forKey: previewOrder.removeFirst()) }
+                        if space.active {
+                            if !previewOrder.contains(key) { previewOrder.append(key) }
+                            if let fresh { previews[key] = fresh }
+                            if space.kind == "fullscreen", let app = activeApplication, !app.isEmpty { titles[key] = String(app.prefix(60)) }
+                            while previewOrder.count > 64 {
+                                let old = previewOrder.removeFirst()
+                                previews.removeValue(forKey: old)
+                                titles.removeValue(forKey: old)
+                            }
                         }
                         let preview = previews[key]
+                        let title = titles[key] ?? space.title
                         lock.unlock()
-                        var item: [String: Any] = ["id": String(space.id), "title": space.title, "kind": space.kind,
+                        var item: [String: Any] = ["id": String(space.id), "title": title, "kind": space.kind,
                             "isCurrent": id == currentDisplay && space.active, "previewState": "none"]
                         if let preview, preview.utf8.count <= thumbnailBudget {
                             thumbnailBudget -= preview.utf8.count
@@ -118,7 +135,7 @@ final class ScreenPickerCatalog {
                         }
                         items.append(item)
                     }
-                    groups.append(["id": id, "title": title, "items": items])
+                    groups.append(["id": id, "title": title, "items": items, "isVirtual": virtual])
                 }
                 lock.lock(); let stopped = cancelled; lock.unlock()
                 if !stopped { send(Self.response(requestId: requestId, groups: groups)) }

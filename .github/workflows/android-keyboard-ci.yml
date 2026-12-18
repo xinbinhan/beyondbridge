@@ -55,6 +55,8 @@ jobs:
             grep -q 'OK (15 tests)' /tmp/keyboard-test.txt
             adb shell am instrument -w -e class com.beyondbridge.remote.migration.MigrationRoundTripTest com.beyondbridge.remote.test/androidx.test.runner.AndroidJUnitRunner | tee /tmp/migration-test.txt
             grep -q 'OK (1 test)' /tmp/migration-test.txt
+            adb shell am instrument -w -e class com.beyondbridge.remote.rdp.ScreenPickerProtocolTest com.beyondbridge.remote.test/androidx.test.runner.AndroidJUnitRunner | tee /tmp/screen-picker-protocol-test.txt
+            grep -q 'OK (5 tests)' /tmp/screen-picker-protocol-test.txt
       - uses: actions/upload-artifact@v4
         if: always()
         with:

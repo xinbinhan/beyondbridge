@@ -59,7 +59,11 @@ internal fun MacScreenPickerDialog(
         ) {
           state.groups.forEach { group ->
             item(key = "display-${group.id}", span = { GridItemSpan(maxLineSpan) }) {
-              Text(group.title, style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(top = 6.dp))
+              Column(Modifier.padding(top = 6.dp)) {
+                Text(group.title, style = MaterialTheme.typography.titleSmall)
+                if (!group.isVirtual) Text("保持屏幕原有比例", style = MaterialTheme.typography.labelSmall,
+                  color = MaterialTheme.colorScheme.onSurfaceVariant)
+              }
             }
             items(group.items, key = { "${group.id}:${it.id}" }) { item ->
               val bitmap = remember(item.thumbnail) {

@@ -1,16 +1,16 @@
 package com.beyondbridge.remote.rdp
 
-import kotlinx.serialization.json.*
+import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.Test
 
 class ScreenPickerProtocolTest {
   @Test fun selectionKeepsDisplayAndUnsignedSpaceIdentity() {
     val data = ScreenPickerProtocol.request("screen-2", 0xFFFFFFFFL, "18446744073709551615")
-    val request = Json.parseToJsonElement(data.toString(Charsets.UTF_8)).jsonObject
-    assertEquals("select", request["action"]!!.jsonPrimitive.content)
-    assertEquals(0xFFFFFFFFL, request["displayId"]!!.jsonPrimitive.long)
-    assertEquals("18446744073709551615", request["spaceId"]!!.jsonPrimitive.content)
+    val request = JSONObject(data.toString(Charsets.UTF_8))
+    assertEquals("select", request.getString("action"))
+    assertEquals(0xFFFFFFFFL, request.getLong("displayId"))
+    assertEquals("18446744073709551615", request.getString("spaceId"))
   }
 
   @Test fun malformedTargetsAndOversizedRepliesAreRejected() {
