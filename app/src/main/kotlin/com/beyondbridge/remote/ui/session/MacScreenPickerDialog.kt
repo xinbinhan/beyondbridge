@@ -70,7 +70,7 @@ internal fun MacScreenPickerDialog(
                 }.getOrNull() }
               }
               Surface(
-                onClick = { onSelect(group.id, item.id) }, enabled = !state.loading && !state.selecting && !item.isCurrent,
+                onClick = { onSelect(group.id, item.id) }, enabled = !state.loading && state.error == null && !state.selecting && !item.isCurrent,
                 shape = RoundedCornerShape(12.dp),
                 color = MaterialTheme.colorScheme.surfaceVariant,
                 border = BorderStroke(if (item.isCurrent) 2.dp else 1.dp,
