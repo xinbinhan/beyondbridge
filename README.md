@@ -29,8 +29,8 @@
 
 | 平台 | 推荐版本 | 下载与版本说明 |
 | --- | --- | --- |
-| Android 手机 | **v0.2.35** | [ARM64 APK](https://github.com/xinbinhan/beyondbridge/releases/download/android-v0.2.35/beyondbridge-v0.2.35-android-arm64.apk) · [版本说明 / 对应源码](https://github.com/xinbinhan/beyondbridge/releases/tag/android-v0.2.35) |
-| Mac | **v0.2.36** | [Apple 芯片 PKG](https://github.com/xinbinhan/beyondbridge/releases/download/darwin-v0.2.36/beyondbridge-v0.2.36-darwin-arm64.pkg) · [Intel PKG](https://github.com/xinbinhan/beyondbridge/releases/download/darwin-v0.2.36/beyondbridge-v0.2.36-darwin-amd64.pkg) · [版本说明 / 对应源码](https://github.com/xinbinhan/beyondbridge/releases/tag/darwin-v0.2.36) |
+| Android 手机 | **v0.2.36** | [ARM64 APK](https://github.com/xinbinhan/beyondbridge/releases/download/android-v0.2.36/beyondbridge-v0.2.36-android-arm64.apk) · [版本说明 / 对应源码](https://github.com/xinbinhan/beyondbridge/releases/tag/android-v0.2.36) |
+| Mac | **v0.2.37** | [Apple 芯片 PKG](https://github.com/xinbinhan/beyondbridge/releases/download/darwin-v0.2.37/beyondbridge-v0.2.37-darwin-arm64.pkg) · [Intel PKG](https://github.com/xinbinhan/beyondbridge/releases/download/darwin-v0.2.37/beyondbridge-v0.2.37-darwin-amd64.pkg) · [版本说明 / 对应源码](https://github.com/xinbinhan/beyondbridge/releases/tag/darwin-v0.2.37) |
 | Windows | **v0.2.24** | [x64 安装包](https://github.com/xinbinhan/beyondbridge/releases/download/v0.2.24/beyondbridge-v0.2.24-windows-amd64-setup.exe) · [ARM64 安装包](https://github.com/xinbinhan/beyondbridge/releases/download/v0.2.24/beyondbridge-v0.2.24-windows-arm64-setup.exe) · [版本说明 / 对应源码](https://github.com/xinbinhan/beyondbridge/releases/tag/v0.2.24) |
 | Linux P2P / 中继 | **v0.2.24** | [x86_64 程序](https://github.com/xinbinhan/beyondbridge/releases/download/v0.2.24/beyondbridge-relay-v0.2.24-linux-amd64) · [ARM64 程序](https://github.com/xinbinhan/beyondbridge/releases/download/v0.2.24/beyondbridge-relay-v0.2.24-linux-arm64) · [版本说明 / 对应源码](https://github.com/xinbinhan/beyondbridge/releases/tag/v0.2.24) |
 
