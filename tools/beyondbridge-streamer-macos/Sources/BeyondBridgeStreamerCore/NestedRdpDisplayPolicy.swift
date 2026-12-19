@@ -12,6 +12,11 @@ public enum NestedRdpDisplayPolicy {
             logicalWidth: 640, logicalHeight: height, hiDPI: spec.hiDPI, fps: spec.fps)
     }
 
+    public static func usesNativeResize(_ spec: VirtualDisplaySpec?, compatibility: Bool) -> Bool {
+        guard compatibility, let spec else { return false }
+        return spec.logicalWidth >= 640
+    }
+
     public static func portraitWindowSize(display: CGSize) -> CGSize? {
         guard display.width >= 160, display.height > display.width * 1.8 else { return nil }
         return CGSize(width: floor(display.width * 0.9), height: floor(display.height * 0.9))

@@ -3093,10 +3093,6 @@ private fun RemoteSessionScreen(
                   }
 
                   ControlPanelPage.DISPLAY -> {
-                    if (profile.isMacOsHost && pendingProtocol == SessionProtocol.DIRECT_STREAM) {
-                      PanelActionChip(label = "切换桌面 / 全屏应用", enabled = !viewOnly && !extendState.enabled,
-                        onClick = onSwitchRemoteDisplay, modifier = Modifier.fillMaxWidth())
-                    }
                     Surface(
                       modifier = Modifier.fillMaxWidth(),
                       shape = RoundedCornerShape(12.dp),

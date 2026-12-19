@@ -47,6 +47,16 @@ final class NestedRdpDisplayPolicyTests: XCTestCase {
         XCTAssertEqual(NestedRdpDisplayPolicy.compatibleDesktop(inner, enabled: true), inner)
     }
 
+    func testNativeResizeSkipsFullscreenCyclingOnlyForCompatibleWidth() {
+        let outer = VirtualDisplayMath.resolveVirtualDisplaySpec(requestedW: 1172, requestedH: 2748,
+            fps: 60, scalePercent: 200, extendDisplay: false)
+        XCTAssertFalse(NestedRdpDisplayPolicy.usesNativeResize(outer, compatibility: true))
+        let fixed = NestedRdpDisplayPolicy.compatibleDesktop(outer, enabled: true)
+        XCTAssertTrue(NestedRdpDisplayPolicy.usesNativeResize(fixed, compatibility: true))
+        XCTAssertFalse(NestedRdpDisplayPolicy.usesNativeResize(fixed, compatibility: false))
+        XCTAssertFalse(NestedRdpDisplayPolicy.usesNativeResize(nil, compatibility: true))
+    }
+
     private func spec(_ width: Int, _ height: Int, fps: Int = 60) -> VirtualDisplaySpec {
         VirtualDisplaySpec(streamWidth: width, streamHeight: height, logicalWidth: width,
                            logicalHeight: height, hiDPI: false, fps: fps)

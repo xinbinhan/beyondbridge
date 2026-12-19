@@ -431,6 +431,15 @@ final class MacVirtualDisplayManager {
     private var activeSpec: VirtualDisplaySpec?
     private var nestedRdpCompatibility = false
     func refreshAfterSpaceChange(_ id: CGDirectDisplayID) {
+        nestedRdpDisplayRefresh.resumePendingFullscreen()
+        lock.lock()
+        let native = bridge?.displayID == id && NestedRdpDisplayPolicy.usesNativeResize(activeSpec,
+            compatibility: nestedRdpCompatibility && !activeExtendMode && activeManageWindows)
+        lock.unlock()
+        if native {
+            fputs("[nested-rdp-display] native Space switch; preserving fullscreen display=\(id)\n", stderr)
+            return
+        }
         nestedRdpDisplayRefresh.refreshBeforeCapture(displayID: id, folded: true, spaceChange: true)
     }
 
@@ -800,7 +809,8 @@ final class MacVirtualDisplayManager {
             }
         )
 
-        if NestedRdpDisplayPolicy.needsRefresh(previous: previousSpec, next: spec,
+        if !NestedRdpDisplayPolicy.usesNativeResize(spec, compatibility: compatible),
+           NestedRdpDisplayPolicy.needsRefresh(previous: previousSpec, next: spec,
             newlyCreated: newlyCreated, extendDisplay: extendDisplay, manageWindows: manageWindows) {
             nestedRdpDisplayRefresh.refreshBeforeCapture(displayID: did, folded: NestedRdpDisplayPolicy.enteringOuterScreen(previous: previousSpec, next: spec))
         }
