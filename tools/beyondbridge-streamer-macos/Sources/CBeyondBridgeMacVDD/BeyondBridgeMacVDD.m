@@ -5,6 +5,15 @@
 #import <stdio.h>
 #import <objc/runtime.h>
 
+// An empty worker run loop can return immediately. WindowServer still needs
+// real elapsed time to publish the virtual display's modes and desktop bounds.
+static void BeyondBridgeWaitForDisplayUpdate(void) {
+    NSTimeInterval start = NSProcessInfo.processInfo.systemUptime;
+    CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.04, false);
+    NSTimeInterval remaining = 0.04 - (NSProcessInfo.processInfo.systemUptime - start);
+    if (remaining > 0) [NSThread sleepForTimeInterval:remaining];
+}
+
 @protocol BeyondBridgeCGVirtualDisplayDescProto <NSObject>
 - (void)setVendorID:(uint32_t)v;
 - (void)setProductID:(uint32_t)v;
@@ -212,10 +221,11 @@
     NSUInteger targetPixH = hiDPI ? (NSUInteger)logicalHeight * 2U : logicalHeight;
     NSDictionary *opts = @{ (__bridge NSString *)kCGDisplayShowDuplicateLowResolutionModes: @YES };
     if (outSnapshot) *outSnapshot = nil;
+    NSTimeInterval modeStart = NSProcessInfo.processInfo.systemUptime;
     for (int retry = 0; retry < 3; retry++) {
         CGDisplayModeRef best = NULL;
         for (int poll = 0; poll < 25 && !best; poll++) {
-            CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.04, false);
+            BeyondBridgeWaitForDisplayUpdate();
             CFArrayRef modes = CGDisplayCopyAllDisplayModes(did, (__bridge CFDictionaryRef)opts);
             double bestRefreshDelta = INFINITY;
             if (modes && CGDisplayIsActive(did)) {
@@ -236,8 +246,9 @@
             if (modes) CFRelease(modes);
         }
         if (!best) {
-            fprintf(stderr, "[display-mode] virtual mode table not ready display=%u logical=%ux%u retry=%d\n",
-                    did, logicalWidth, logicalHeight, retry + 1);
+            fprintf(stderr, "[display-mode] virtual mode table not ready display=%u logical=%ux%u retry=%d elapsed=%.2fs active=%d\n",
+                    did, logicalWidth, logicalHeight, retry + 1,
+                    NSProcessInfo.processInfo.systemUptime - modeStart, CGDisplayIsActive(did));
             continue;
         }
         double expectedRefreshRate = CGDisplayModeGetRefreshRate(best);
@@ -267,7 +278,7 @@
         }
         int stableSamples = 0;
         for (int poll = 0; poll < 25; poll++) {
-            CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.04, false);
+            BeyondBridgeWaitForDisplayUpdate();
             BeyondBridgeMacVDDModeSnapshot *snapshot = [self currentSnapshot];
             if ([snapshot matchesLogicalWidth:logicalWidth height:logicalHeight hiDPI:hiDPI]
                 && (expectedRefreshRate <= 0 || fabs(snapshot.refreshRate - expectedRefreshRate) < 0.5)) {
