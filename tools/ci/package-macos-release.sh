@@ -74,6 +74,12 @@ else
   exit 2
 fi
 
+# Keep the SDK used by the runner separate from the supported runtime.
+export MACOSX_DEPLOYMENT_TARGET=13.0
+export CGO_CFLAGS="${CGO_CFLAGS:-} -mmacosx-version-min=13.0"
+export CGO_CXXFLAGS="${CGO_CXXFLAGS:-} -mmacosx-version-min=13.0"
+export CGO_LDFLAGS="${CGO_LDFLAGS:-} -mmacosx-version-min=13.0"
+
 STAGE_ROOT="$(mktemp -d "${TMPDIR:-/tmp}/beyondbridge-mac-pkg-XXXXXX")"
 cleanup() {
   rm -rf "$STAGE_ROOT"
@@ -119,6 +125,8 @@ else
     CGO_ENABLED=1 GOOS=darwin GOARCH="$GO_ARCH" go build -tags desktop,production -ldflags="$GO_LDFLAGS" -o "${MACOS_DIR}/beyondbridge" .
   )
 fi
+
+python3 "${REPO_ROOT}/tools/ci/verify-macos-deployment-target.py" --app "$APP_DIR" --arch "$ARCH" --maximum 13.0
 
 chmod +x "${MACOS_DIR}/beyondbridge" "${MACOS_DIR}/beyondbridge-service" "${HELPERS_DIR}/beyondbridge-streamer"
 # Fail packaging if the actual shipped input injector loses its pre-login marker.
