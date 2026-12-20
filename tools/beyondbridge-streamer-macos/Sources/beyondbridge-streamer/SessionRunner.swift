@@ -1,3 +1,4 @@
+import ScreenCaptureKit
 import CoreGraphics
 import CoreMedia
 import Darwin
@@ -554,6 +555,11 @@ final class StreamServerRuntime {
                             vidEnc.close()
                             return false
                         }
+                        state.lock.lock()
+                        state.videoStartupRecovery.captureStarting(generation: encoderGeneration,
+                            nowNs: DispatchTime.now().uptimeNanoseconds)
+                        state.captureStartedAtNs = DispatchTime.now().uptimeNanoseconds
+                        state.lock.unlock()
                         try fallbackCap.start()
 
                         state.lock.lock()
@@ -633,7 +639,15 @@ final class StreamServerRuntime {
                         fputs("[display-config] superseded capture skipped; applying latest viewer dimensions\n", stderr)
                         return true
                     }
-                    let (scDisplay, geom) = try ScreenCapturer.queryDisplayGeometry(
+                    let useLegacyLogin = legacyLoginWindow && !wantVirtual && targetDisplayID != nil
+                    let scDisplay: SCDisplay?
+                    let geom: DisplayGeometryInfo
+                    if useLegacyLogin, let displayID = targetDisplayID {
+                        scDisplay = nil
+                        geom = try LegacyLoginScreenCapturer.geometry(displayID: displayID,
+                            width: curCfg.requestedWidth, height: curCfg.requestedHeight)
+                    } else {
+                        let result = try ScreenCapturer.queryDisplayGeometry(
                         targetDisplayID: targetDisplayID,
                         requestedW: curCfg.requestedWidth,
                         requestedH: curCfg.requestedHeight,
@@ -644,6 +658,8 @@ final class StreamServerRuntime {
                         requireSettledPhysicalMode: (self.sessionMode == .loginWindow && wantVirtual)
                             || (!wantVirtual && expectedLogicalW != nil)
                     )
+                        scDisplay = result.0; geom = result.1
+                    }
                     fputs("[display-config] applied requested=\(curCfg.requestedWidth)x\(curCfg.requestedHeight) displayID=\(geom.displayID) source=\(geom.pixelWidth)x\(geom.pixelHeight) output=\(geom.streamWidth)x\(geom.streamHeight) virtual=\(wantVirtual) privacy=\(curCfg.privacyScreen)\n", stdout)
                     fflush(stdout)
 
@@ -680,15 +696,7 @@ final class StreamServerRuntime {
                         aEnc = enc
                     }
 
-                    let cap = try ScreenCapturer(
-                        display: scDisplay,
-                        geometry: geom,
-                        fps: curCfg.fps,
-                        captureAudio: curCfg.redirectAudio && self.sessionMode != .loginWindow,
-                        // Virtual capture never includes the physical curtain screens;
-                        // only physical capture needs application-exclusion discovery.
-                        excludeOwnWindows: physicalPrivacy && !wantVirtual,
-                        onVideoFrame: { pb, pts in
+                    let onVideoFrame: (CVPixelBuffer, CMTime) -> Void = { pb, pts in
                             state.lock.lock()
                             let needIDR = state.forceIDR
                             if state.forceIDR { state.forceIDR = false }
@@ -699,11 +707,20 @@ final class StreamServerRuntime {
                                 usleep(useconds_t(min(80, delayMs) * 1000))
                             }
                             vidEnc.encode(pixelBuffer: pb, pts: pts, forceKeyFrame: needIDR)
-                        },
-                        onAudioSample: (curCfg.redirectAudio && self.sessionMode != .loginWindow) ? { sb in
-                            aEnc?.processSampleBuffer(sb)
-                        } : nil
-                    )
+                        }
+                    let cap: VideoCaptureSource
+                    if useLegacyLogin {
+                        cap = LegacyLoginScreenCapturer(geometry: geom, output: onVideoFrame)
+                    } else {
+                        guard let scDisplay else { return false }
+                        cap = try ScreenCapturer(display: scDisplay, geometry: geom, fps: curCfg.fps,
+                            captureAudio: curCfg.redirectAudio && self.sessionMode != .loginWindow,
+                            excludeOwnWindows: physicalPrivacy && !wantVirtual,
+                            onVideoFrame: onVideoFrame,
+                            onAudioSample: (curCfg.redirectAudio && self.sessionMode != .loginWindow) ? {
+                                aEnc?.processSampleBuffer($0)
+                            } : nil)
+                    }
 
                     let curMetrics = cursor.measureReferenceCursorMetrics(geometry: geom)
                     let videoInfo = StreamProtocol.encodeVideoInfo(
@@ -761,7 +778,7 @@ final class StreamServerRuntime {
                     else if firstSpace { spaceSwitcher.first(geometry: geom) }
                     else if switchSpace { spaceSwitcher.next(geometry: geom) }
 
-                    fputs("[session] ScreenCaptureKit started: display=\(geom.pixelWidth)x\(geom.pixelHeight) stream=\(geom.streamWidth)x\(geom.streamHeight) @\(curCfg.fps)fps hevc=\(curCfg.preferHEVC) audio=\(curCfg.redirectAudio && self.sessionMode != .loginWindow) lockedOrPreLogin=\(lockedOrPreLogin)\n", stdout)
+                    fputs("[session] \(useLegacyLogin ? "LegacyLoginCapture" : "ScreenCaptureKit") started: display=\(geom.pixelWidth)x\(geom.pixelHeight) stream=\(geom.streamWidth)x\(geom.streamHeight) @\(curCfg.fps)fps hevc=\(curCfg.preferHEVC) audio=\(curCfg.redirectAudio && self.sessionMode != .loginWindow) lockedOrPreLogin=\(lockedOrPreLogin)\n", stdout)
                     fflush(stdout)
                     return true
                 } catch {

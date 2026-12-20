@@ -6,6 +6,10 @@
 
 NS_ASSUME_NONNULL_BEGIN
 
+/// Public CoreGraphics screenshot API retained by macOS 13; returns null when unavailable or denied.
+CGImageRef _Nullable BeyondBridgeCopyLegacyDisplayImage(CGDirectDisplayID displayID) CF_RETURNS_RETAINED;
+
+
 /// Snapshot of the active mode and logical bounds for a macOS CGVirtualDisplay.
 @interface BeyondBridgeMacVDDModeSnapshot : NSObject
 @property (nonatomic, readonly) CGDirectDisplayID displayID;

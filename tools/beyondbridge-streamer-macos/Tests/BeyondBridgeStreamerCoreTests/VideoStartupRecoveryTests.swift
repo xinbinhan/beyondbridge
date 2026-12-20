@@ -2,6 +2,15 @@ import XCTest
 @testable import BeyondBridgeStreamerCore
 
 final class VideoStartupRecoveryTests: XCTestCase {
+    func testSlowScreenDiscoveryDoesNotConsumeFallbackFirstFrameBudget() {
+        var policy = VideoStartupRecovery()
+        let generation = policy.begin(nowNs: 0)
+        policy.captureStarting(generation: generation, nowNs: 5_000_000_000)
+        XCTAssertEqual(policy.poll(nowNs: 5_100_000_000), .none)
+        policy.encodedFrame(generation: generation)
+        XCTAssertEqual(policy.poll(nowNs: 100_000_000_000), .none)
+    }
+
     func testMissingEncodedOutputRebuildsTwiceThenStops() {
         var policy = VideoStartupRecovery()
         for attempt in 0..<3 {

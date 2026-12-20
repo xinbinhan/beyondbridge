@@ -4,6 +4,7 @@
 #import <math.h>
 #import <stdio.h>
 #import <objc/runtime.h>
+#import <dlfcn.h>
 
 // An empty worker run loop can return immediately. WindowServer still needs
 // real elapsed time to publish the virtual display's modes and desktop bounds.
@@ -12,6 +13,15 @@ static void BeyondBridgeWaitForDisplayUpdate(void) {
     CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.04, false);
     NSTimeInterval remaining = 0.04 - (NSProcessInfo.processInfo.systemUptime - start);
     if (remaining > 0) [NSThread sleepForTimeInterval:remaining];
+}
+
+CGImageRef BeyondBridgeCopyLegacyDisplayImage(CGDirectDisplayID displayID) {
+    // Never change TCC state or use this deprecated API on newer systems.
+    if (NSProcessInfo.processInfo.operatingSystemVersion.majorVersion != 13 ||
+        !CGPreflightScreenCaptureAccess() || !CGDisplayIsActive(displayID)) return NULL;
+    typedef CGImageRef (*CopyImageFunction)(CGDirectDisplayID);
+    CopyImageFunction copyImage = (CopyImageFunction)dlsym(RTLD_DEFAULT, "CGDisplayCreateImage");
+    return copyImage ? copyImage(displayID) : NULL;
 }
 
 @protocol BeyondBridgeCGVirtualDisplayDescProto <NSObject>
