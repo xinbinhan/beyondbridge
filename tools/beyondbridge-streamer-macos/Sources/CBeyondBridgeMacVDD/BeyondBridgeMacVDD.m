@@ -181,14 +181,6 @@ static void BeyondBridgeWaitForDisplayUpdate(void) {
               refreshRate:(double)refreshRate
                     hiDPI:(BOOL)hiDPI
              outSnapshot:(BeyondBridgeMacVDDModeSnapshot *_Nullable *_Nullable)outSnapshot {
-    if (![NSThread isMainThread]) {
-        __block BOOL result = NO;
-        dispatch_sync(dispatch_get_main_queue(), ^{
-            result = [self applyLogicalWidth:logicalWidth logicalHeight:logicalHeight
-                refreshRate:refreshRate hiDPI:hiDPI outSnapshot:outSnapshot];
-        });
-        return result;
-    }
     id<BeyondBridgeCGVirtualDisplayProto> vd = self.virtualDisplay;
     if (!vd) {
         return NO;
@@ -214,9 +206,11 @@ static void BeyondBridgeWaitForDisplayUpdate(void) {
     [settings setHiDPI:(hiDPI ? 1U : 0U)];
     [settings setModes:@[ primaryMode ]];
 
-    if (![vd applySettings:settings]) {
-        return NO;
-    }
+    BOOL applied = [vd applySettings:settings];
+    fprintf(stderr, "[display-mode] apply settings display=%u logical=%ux%u hidpi=%d fps=%.0f applied=%d mainThread=%d active=%d\n",
+        [vd displayID], logicalWidth, logicalHeight, hiDPI, safeFPS, applied,
+        [NSThread isMainThread], CGDisplayIsActive([vd displayID]));
+    if (!applied) return NO;
 
     CGDirectDisplayID did = [vd displayID];
     if (did == 0) {
@@ -265,18 +259,20 @@ static void BeyondBridgeWaitForDisplayUpdate(void) {
             && (expectedRefreshRate <= 0 || fabs(current.refreshRate - expectedRefreshRate) < 0.5);
         CGError result = kCGErrorSuccess;
         if (!alreadyMatches) {
-            CGDisplayConfigRef cfg = NULL;
-            result = CGBeginDisplayConfiguration(&cfg);
-            if (result == kCGErrorSuccess && cfg) {
-                result = CGConfigureDisplayWithDisplayMode(cfg, did, best, NULL);
-                if (result == kCGErrorSuccess) {
-                    result = CGCompleteDisplayConfiguration(cfg, kCGConfigureForSession);
-                } else {
-                    CGCancelDisplayConfiguration(cfg);
-                }
-            } else if (result == kCGErrorSuccess) {
-                result = kCGErrorFailure;
-            }
+            __block CGError commitResult = kCGErrorSuccess;
+            void (^commit)(void) = ^{
+                CGDisplayConfigRef cfg = NULL;
+                commitResult = CGBeginDisplayConfiguration(&cfg);
+                if (commitResult == kCGErrorSuccess && cfg) {
+                    commitResult = CGConfigureDisplayWithDisplayMode(cfg, did, best, NULL);
+                    if (commitResult == kCGErrorSuccess) {
+                        commitResult = CGCompleteDisplayConfiguration(cfg, kCGConfigureForSession);
+                    } else { CGCancelDisplayConfiguration(cfg); }
+                } else if (commitResult == kCGErrorSuccess) { commitResult = kCGErrorFailure; }
+            };
+            if ([NSThread isMainThread]) commit();
+            else dispatch_sync(dispatch_get_main_queue(), commit);
+            result = commitResult;
         }
         CFRelease(best);
         if (result != kCGErrorSuccess) {
