@@ -16,6 +16,12 @@ import (
 	"time"
 )
 
+// A cold macOS helper can spend ~10s restoring WindowServer topology before
+// capture setup begins. Keep a bounded deadline without killing a healthy startup.
+func init() {
+	streamerStartupWatchdogTimeout = 25 * time.Second
+}
+
 const darwinLoginWindowSessionID uint32 = 1
 
 type managedStreamerProc struct {
