@@ -126,8 +126,6 @@ else
   )
 fi
 
-python3 "${REPO_ROOT}/tools/ci/verify-macos-deployment-target.py" --app "$APP_DIR" --arch "$ARCH" --maximum 13.0
-
 chmod +x "${MACOS_DIR}/beyondbridge" "${MACOS_DIR}/beyondbridge-service" "${HELPERS_DIR}/beyondbridge-streamer"
 # Fail packaging if the actual shipped input injector loses its pre-login marker.
 /usr/bin/otool -l "${HELPERS_DIR}/beyondbridge-streamer" | /usr/bin/awk '
@@ -187,6 +185,8 @@ cat > "${APP_DIR}/Contents/Info.plist" << EOF
 </dict>
 </plist>
 EOF
+
+python3 "${REPO_ROOT}/tools/ci/verify-macos-deployment-target.py" --app "$APP_DIR" --arch "$ARCH" --maximum 13.0
 
 SIGN_ARGS=(--app "$APP_DIR")
 [[ -n "$P12_PATH" ]] && SIGN_ARGS+=(--p12 "$P12_PATH")
