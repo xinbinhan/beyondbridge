@@ -878,7 +878,14 @@ final class StreamServerRuntime {
                         state.lock.lock(); let privacy = state.cfg.privacyScreen; state.lock.unlock()
                         screenPicker.list(requestId: request.requestId, currentDisplay: geom?.displayID ?? 0,
                             virtualDisplay: state.vddManager.currentDisplayID,
-                            privacy: privacy, choices: { spaceSwitcher.choices(displayID: $0) }, send: sendPicker)
+                            privacy: privacy, choices: { spaceSwitcher.choices(displayID: $0) },
+                            currentPreview: { displayID in
+                                state.lock.lock()
+                                let capturer = state.capturer as? ScreenCapturer
+                                state.lock.unlock()
+                                guard capturer?.geometry.displayID == displayID else { return nil }
+                                return capturer?.previewJPEG()
+                            }, send: sendPicker)
                     } else if let display = request.displayId {
                         let choices = spaceSwitcher.choices(displayID: display)
                         let space = UInt64(request.spaceId ?? "0") ?? 0

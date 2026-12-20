@@ -1,3 +1,5 @@
+import CoreImage
+import AppKit
 import CoreGraphics
 import CoreMedia
 import CoreVideo
@@ -38,6 +40,7 @@ final class ScreenCapturer: NSObject, SCStreamOutput, SCStreamDelegate, VideoCap
     private var stream: SCStream?
     private let lock = NSLock()
     private var lastPixelBuffer: CVPixelBuffer?
+    private let previewContext = CIContext(options: [.cacheIntermediates: false])
     private var lastPTS: CMTime = .zero
     private var frameCount: Int64 = 0
     private var stopped = false
@@ -296,6 +299,24 @@ final class ScreenCapturer: NSObject, SCStreamOutput, SCStreamDelegate, VideoCap
                 fflush(stderr)
             }
         }
+    }
+
+    /// Reuse a complete captured frame on macOS 13, where SCScreenshotManager is unavailable.
+    func previewJPEG() -> Data? {
+        lock.lock()
+        let buffer = stopped ? nil : lastPixelBuffer
+        lock.unlock()
+        guard let buffer else { return nil }
+        let width = CVPixelBufferGetWidth(buffer), height = CVPixelBufferGetHeight(buffer)
+        guard let size = ScreenPreviewSize.resolve(width: width, height: height) else { return nil }
+        let image = CIImage(cvPixelBuffer: buffer).transformed(by:
+            CGAffineTransform(scaleX: Double(size.width) / Double(width),
+                              y: Double(size.height) / Double(height)))
+        guard let cgImage = previewContext.createCGImage(image,
+            from: CGRect(x: 0, y: 0, width: size.width, height: size.height)) else { return nil }
+        let data = NSBitmapImageRep(cgImage: cgImage).representation(using: .jpeg,
+            properties: [.compressionFactor: 0.5])
+        return data.flatMap { $0.count <= 30_000 ? $0 : nil }
     }
 
     func stream(_ stream: SCStream, didOutputSampleBuffer sampleBuffer: CMSampleBuffer, of type: SCStreamOutputType) {

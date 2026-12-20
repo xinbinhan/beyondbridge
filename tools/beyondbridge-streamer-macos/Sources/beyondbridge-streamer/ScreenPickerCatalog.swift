@@ -49,7 +49,8 @@ final class ScreenPickerCatalog {
     }
 
     func list(requestId: String, currentDisplay: UInt32, virtualDisplay: UInt32, privacy: Bool,
-              choices: @escaping (UInt32) -> [MacSpaceChoice], send: @escaping (Data) -> Void) {
+              choices: @escaping (UInt32) -> [MacSpaceChoice],
+              currentPreview: @escaping (UInt32) -> Data?, send: @escaping (Data) -> Void) {
         lock.lock()
         guard !cancelled, !busy else {
             let stopped = cancelled
@@ -100,6 +101,10 @@ final class ScreenPickerCatalog {
                            jpeg.count <= 30_000 {
                             fresh = jpeg.base64EncodedString()
                         }
+                    }
+                    if #unavailable(macOS 14.0), id == currentDisplay,
+                       let jpeg = currentPreview(id), jpeg.count <= 30_000 {
+                        fresh = jpeg.base64EncodedString()
                     }
                     var items: [[String: Any]] = []
                     let displayBounds = CGDisplayBounds(id)
