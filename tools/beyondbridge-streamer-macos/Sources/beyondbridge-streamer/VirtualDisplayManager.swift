@@ -655,7 +655,7 @@ final class MacVirtualDisplayManager {
 
             let deterministicSerial: UInt32 = lockSerialBase + (extendDisplay ? 2 : 1)
             let title = extendDisplay ? "BB远控 无线副屏" : "BB远控 虚拟显示器"
-            guard let created = BeyondBridgeMacVirtualDisplayBridge(
+            let createBridge = { BeyondBridgeMacVirtualDisplayBridge(
                 name: title,
                 vendorID: 0x4C44,
                 productID: extendDisplay ? 0x0002 : 0x0001,
@@ -666,7 +666,8 @@ final class MacVirtualDisplayManager {
                     fputs("[vdd] ⚠️ CGVirtualDisplay terminated by WindowServer\n", stderr)
                     fflush(stderr)
                 }
-            ) else {
+            ) }
+            guard let created = Thread.isMainThread ? createBridge() : DispatchQueue.main.sync(execute: createBridge) else {
                 fputs("[vdd] ❌ failed to create CGVirtualDisplay\n", stderr)
                 fflush(stderr)
                 return nil

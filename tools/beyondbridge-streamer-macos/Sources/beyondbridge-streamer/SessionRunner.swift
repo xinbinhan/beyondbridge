@@ -400,8 +400,15 @@ final class StreamServerRuntime {
                 let currentVirtualID = state.vddManager.currentDisplayID
                 let physDisplays = MacVirtualDisplayManager.activePhysicalDisplayIDs(excluding: currentVirtualID)
                 let headlessFallback = physDisplays.isEmpty && !curCfg.useVirtualDisplay && !curCfg.extendDisplay
+                let legacyLoginWindow: Bool
+                if #available(macOS 14.0, *) { legacyLoginWindow = false }
+                else { legacyLoginWindow = self.sessionMode == .loginWindow }
                 let deferVirtualForLock = preloginDisplay.deferVirtual(loginWindow: self.sessionMode == .loginWindow,
-                    locked: lockedOrPreLogin, hasPhysical: !physDisplays.isEmpty, extendDisplay: curCfg.extendDisplay)
+                    locked: lockedOrPreLogin, hasPhysical: !physDisplays.isEmpty, extendDisplay: curCfg.extendDisplay,
+                    legacyLoginWindow: legacyLoginWindow)
+                if legacyLoginWindow && deferVirtualForLock {
+                    fputs("[login-display] macOS 13 LoginWindow: using physical login screen before user login\n", stderr)
+                }
                 if self.sessionMode != .loginWindow && !lockedOrPreLogin && !CGPreflightScreenCaptureAccess() {
                     fputs("[session] failed to start macOS capture/encode: 未授予屏幕录制 TCC 权限，请在 系统设置 -> 隐私与安全性 -> 录屏与系统录音 中开启 BB远控\n", stderr)
                     fflush(stderr)

@@ -9,6 +9,13 @@ final class PreloginDisplaySelectionTests: XCTestCase {
         XCTAssertFalse(state.deferVirtual(loginWindow: false, locked: false, hasPhysical: true))
         XCTAssertTrue(state.deferVirtual(loginWindow: true, locked: true, hasPhysical: true, extendDisplay: true))
     }
+    func testLegacyLoginWindowUsesPhysicalScreenWithoutChangingModernAdaptivePolicy() {
+        let state = PreloginDisplaySelection.adaptive
+        XCTAssertTrue(state.deferVirtual(loginWindow: true, locked: true, hasPhysical: true, legacyLoginWindow: true))
+        XCTAssertFalse(state.deferVirtual(loginWindow: true, locked: true, hasPhysical: false, legacyLoginWindow: true))
+        XCTAssertFalse(state.deferVirtual(loginWindow: true, locked: false, hasPhysical: true, legacyLoginWindow: true))
+        XCTAssertFalse(state.deferVirtual(loginWindow: true, locked: true, hasPhysical: true))
+    }
     func testFailureFallsBackOnlyOnceUntilExplicitUserRetry() {
         var state = PreloginDisplaySelection.adaptive
         XCTAssertTrue(state.recoverToPhysical(hasPhysical: true))

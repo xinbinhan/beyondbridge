@@ -181,6 +181,14 @@ static void BeyondBridgeWaitForDisplayUpdate(void) {
               refreshRate:(double)refreshRate
                     hiDPI:(BOOL)hiDPI
              outSnapshot:(BeyondBridgeMacVDDModeSnapshot *_Nullable *_Nullable)outSnapshot {
+    if (![NSThread isMainThread]) {
+        __block BOOL result = NO;
+        dispatch_sync(dispatch_get_main_queue(), ^{
+            result = [self applyLogicalWidth:logicalWidth logicalHeight:logicalHeight
+                refreshRate:refreshRate hiDPI:hiDPI outSnapshot:outSnapshot];
+        });
+        return result;
+    }
     id<BeyondBridgeCGVirtualDisplayProto> vd = self.virtualDisplay;
     if (!vd) {
         return NO;
@@ -330,6 +338,13 @@ static void BeyondBridgeWaitForDisplayUpdate(void) {
 }
 
 - (void)invalidate {
+    if (!self.virtualDisplay && self.cachedDisplayID == 0) return;
+    if (![NSThread isMainThread]) {
+        // Synchronous dispatch also supports calls from dealloc without retaining self.
+        __unsafe_unretained BeyondBridgeMacVirtualDisplayBridge *bridge = self;
+        dispatch_sync(dispatch_get_main_queue(), ^{ [bridge invalidate]; });
+        return;
+    }
     CGDirectDisplayID oldID = self.cachedDisplayID;
     self.terminationHandler = nil;
     self.virtualDisplay = nil;
@@ -353,6 +368,11 @@ static void BeyondBridgeWaitForDisplayUpdate(void) {
 }
 
 + (BOOL)applyDisplayOrigins:(NSArray<BeyondBridgeMacDisplayOriginEntry *> *)entries {
+    if (![NSThread isMainThread]) {
+        __block BOOL result = NO;
+        dispatch_sync(dispatch_get_main_queue(), ^{ result = [self applyDisplayOrigins:entries]; });
+        return result;
+    }
     if (entries.count == 0) {
         return YES;
     }
