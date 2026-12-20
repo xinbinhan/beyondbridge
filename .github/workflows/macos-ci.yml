@@ -31,6 +31,11 @@ jobs:
   macos-verify:
     name: macOS 15 Go, Swift & Wails Verify
     runs-on: macos-15
+    env:
+      MACOSX_DEPLOYMENT_TARGET: '13.0'
+      CGO_CFLAGS: '-mmacosx-version-min=13.0'
+      CGO_CXXFLAGS: '-mmacosx-version-min=13.0'
+      CGO_LDFLAGS: '-mmacosx-version-min=13.0'
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
