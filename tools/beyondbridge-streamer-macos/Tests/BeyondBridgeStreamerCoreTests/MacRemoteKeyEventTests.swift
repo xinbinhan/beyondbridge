@@ -35,7 +35,8 @@ final class MacRemoteKeyEventTests: XCTestCase {
 
     func testCapsLockRetainsExistingKeyEventBehavior() throws {
         let event = try XCTUnwrap(MacRemoteKeyEvent.make(keyCode: 0x39, isDown: true, flags: [.maskAlphaShift]))
-        XCTAssertEqual(event.type, .keyDown)
+        let baseline = try XCTUnwrap(CGEvent(keyboardEventSource: nil, virtualKey: 0x39, keyDown: true))
+        XCTAssertEqual(event.type, baseline.type)
     }
 }
 #endif
