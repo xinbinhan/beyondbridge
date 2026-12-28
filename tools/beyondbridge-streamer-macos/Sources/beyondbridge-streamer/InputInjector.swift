@@ -88,8 +88,8 @@ final class InputInjector {
         }
 
         for kc in heldMods {
-            if let ev = CGEvent(keyboardEventSource: nil, virtualKey: CGKeyCode(kc), keyDown: false) {
-                ev.flags = []
+            if let ev = MacRemoteKeyEvent.make(keyCode: kc, isDown: false,
+                flags: alphaWasOn ? [.maskAlphaShift] : []) {
                 postTagged(ev)
             }
         }
@@ -389,10 +389,9 @@ final class InputInjector {
         let flags = activeModifierFlags
         lock.unlock()
 
-        guard let ev = CGEvent(keyboardEventSource: nil, virtualKey: CGKeyCode(macKey), keyDown: isDown) else {
+        guard let ev = MacRemoteKeyEvent.make(keyCode: macKey, isDown: isDown, flags: flags) else {
             return
         }
-        ev.flags = flags
         postTagged(ev)
     }
 
@@ -461,6 +460,7 @@ final class InputInjector {
         lock.lock()
         heldModifierKeyCodes.removeAll()
         activeModifierFlags = activeModifierFlags.contains(.maskAlphaShift) ? [.maskAlphaShift] : []
+        let flags = activeModifierFlags
         lock.unlock()
 
         let modKeys: [CGKeyCode] = [
@@ -470,8 +470,7 @@ final class InputInjector {
             0x37, 0x36, // LCmd / RCmd
         ]
         for kc in modKeys {
-            if let ev = CGEvent(keyboardEventSource: nil, virtualKey: kc, keyDown: false) {
-                ev.flags = []
+            if let ev = MacRemoteKeyEvent.make(keyCode: kc, isDown: false, flags: flags) {
                 postTagged(ev)
             }
         }
