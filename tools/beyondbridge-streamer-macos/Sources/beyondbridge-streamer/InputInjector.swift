@@ -562,24 +562,12 @@ final class InputInjector {
     }
 
     private func rebuildModifierFlagsLocked(keepingAlphaShiftFrom _: CGEventFlags) {
-        var rebuilt: CGEventFlags = activeModifierFlags.contains(.maskAlphaShift) ? [.maskAlphaShift] : []
-        for kc in heldModifierKeyCodes {
-            if let f = modifierFlagForMacKey(kc) {
-                rebuilt.insert(f)
-            }
-        }
-        activeModifierFlags = rebuilt
+        activeModifierFlags = MacRemoteKeyEvent.heldFlags(keyCodes: heldModifierKeyCodes,
+            capsLock: activeModifierFlags.contains(.maskAlphaShift))
     }
 
     private func modifierFlagForMacKey(_ macKey: UInt16) -> CGEventFlags? {
-        switch macKey {
-        case 0x38, 0x3C: return .maskShift
-        case 0x3B, 0x3E: return .maskControl
-        case 0x3A, 0x3D: return .maskAlternate
-        case 0x37, 0x36: return .maskCommand
-        case 0x39: return .maskAlphaShift
-        default: return nil
-        }
+        MacRemoteKeyEvent.modifierFlags(keyCode: macKey)
     }
 
     private func mapPoint(geometry: DisplayGeometryInfo, x: UInt16, y: UInt16) -> CGPoint {
